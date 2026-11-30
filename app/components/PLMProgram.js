@@ -156,7 +156,7 @@ export const PLM_V3_CSS = `
 .pv-tab:hover{color:var(--ink)}
 .pv-tab.on{color:var(--accent-ink);border-bottom-color:var(--accent)}
 .pv-tab .n{font-size:11px;color:var(--ink3);font-variant-numeric:tabular-nums}
-.pv-body{flex:1;min-height:0;overflow:auto}
+.pv-body{flex:1;min-height:0;overflow:auto;container:pv / inline-size}
 .pv-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;padding:20px 28px 32px;align-items:start;max-width:1560px}
 .pv-main{display:flex;flex-direction:column;gap:16px;min-width:0}
 .pv-rail{display:flex;flex-direction:column;gap:16px;position:sticky;top:20px}
@@ -223,13 +223,13 @@ export const PLM_V3_CSS = `
 .pv-stats small{font-size:12px;color:var(--ink3)}
 .pv-check{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-size:13px;line-height:1.4}
 .pv-check .ic{flex:none;margin-top:1px}
-.pv-scen{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.pv-sc{border:1.5px solid var(--line);background:var(--surface);border-radius:16px;padding:14px 16px;cursor:pointer;text-align:left;font:inherit;color:var(--ink);transition:border-color .12s,box-shadow .12s}
+.pv-scen{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.pv-sc{container-type:inline-size;min-width:0;border:1.5px solid var(--line);background:var(--surface);border-radius:16px;padding:14px 16px;cursor:pointer;text-align:left;font:inherit;color:var(--ink);transition:border-color .12s,box-shadow .12s}
 .pv-sc:hover{border-color:var(--line2)}.pv-sc.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .pv-sc .nm{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14.5px}
 .pv-sc .ds{font-size:12px;color:var(--ink3);margin:2px 0 12px}
 .pv-sc .nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
-.pv-sc .nums small{display:block;font-size:11px;color:var(--ink3)}
+.pv-sc .nums small{display:block;font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pv-sc .nums b{display:block;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pv-in{display:grid;grid-template-columns:1fr 120px;align-items:center;gap:10px;padding:6px 0;font-size:13px;color:var(--ink2)}
 .pv-in input{height:32px;border:1px solid var(--line2);border-radius:8px;padding:0 10px;font:inherit;font-size:13px;color:var(--ink);background:var(--surface);text-align:right;width:100%;box-sizing:border-box;font-variant-numeric:tabular-nums}
@@ -253,8 +253,22 @@ export const PLM_V3_CSS = `
 .pv-msg.u{align-self:flex-end;background:var(--accent-soft);white-space:pre-wrap}
 .pv-msg.a{align-self:flex-start;background:var(--sunken)}
 .pv-empty{color:var(--ink3);font-size:13px;line-height:1.55}
-@media (max-width:1180px){.pv-grid{grid-template-columns:minmax(0,1fr)}.pv-rail{position:static}.pv-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.pv-img{width:56px;height:56px;border-radius:12px}.pv-head{padding:12px 14px 0}.pv-grid{padding:14px}.pv-scen{grid-template-columns:1fr}.pv-facts{gap:14px}.pv-title{font-size:20px}}
+@container (max-width:380px){.pv-sc .nums{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}.pv-sc .nums b{font-size:17px}}
+.pv-ue{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px 8px;margin-bottom:14px}
+.pv-cogs{display:grid;grid-template-columns:18px minmax(0,1fr) 64px minmax(40px,90px) 36px;gap:8px;align-items:center;font-size:12.5px;padding:5px 0}
+.pv-gates-lay{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+.pv-src-top{display:flex;gap:12px;flex-wrap:wrap;align-items:stretch}
+.pv-src-top .pv-stats{flex:1 1 320px}
+.pv-src-top .hw-seg{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.pv-ue{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+@container pv (max-width:1000px){.pv-src-top .pv-stats{flex-basis:100%}}
+@container pv (max-width:1100px){.pv-grid{grid-template-columns:minmax(0,1fr)!important}.pv-rail{position:static}.pv-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container pv (max-width:760px){.pv-grid{padding:14px}.pv-gates-lay{grid-template-columns:minmax(0,1fr)}.pv-gates-lay>.pv-card:first-child{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px}
+.pv-stats{flex-wrap:wrap}.pv-stats>div{flex:1 1 140px;border-left:none;border-top:1px solid var(--line)}.pv-src-top .pv-stats{flex-basis:100%}
+.pv-card{padding:16px}.pv-h{flex-wrap:wrap}.pv-cogs{grid-template-columns:18px minmax(0,1fr) 60px 36px}.pv-cogs .pv-bar{display:none}
+.pv-in{grid-template-columns:minmax(0,1fr) 110px}.pv-kpis{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.pv-img{width:56px;height:56px;border-radius:12px}.pv-head{padding:12px 14px 0}.pv-facts{gap:14px}.pv-title{font-size:20px;white-space:normal!important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}}
+@container pv (max-width:760px){.pv-gates-lay>.pv-card:first-child .pv-gate>span:last-child{display:none}}
 `;
 
 // ───────────────────────── AI: drawer + rail ─────────────────────────
@@ -509,9 +523,9 @@ function SourcingTab({ program, d, ask, setView, openFlow }) {
   const best = d.subs.filter((s) => s.base_unit_price != null).sort((a, b) => a.base_unit_price - b.base_unit_price)[0];
   return <div className="pv-grid">
     <div className="pv-main">
-      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "stretch" }}>
+      <div className="pv-src-top">
         <div className="hw-seg" style={{ height: "auto" }}>{SRC_TYPES.filter(([k]) => k !== "other" || count("other")).map(([k, l, ic]) => <button key={k} className={type === k ? "on" : ""} onClick={() => setType(k)} style={{ height: 40, padding: "0 14px", display: "inline-flex", gap: 7, alignItems: "center" }}><Icon name={ic} size={15} />{l} <span className="hw-num" style={{ color: "var(--ink3)" }}>{count(k)}</span></button>)}</div>
-        <div className="pv-stats" style={{ flex: 1, minWidth: 320 }}>
+        <div className="pv-stats">
           <div><Icon name="box" size={20} style={{ color: "var(--ink3)" }} /><span><b>{all.length}</b><small>Tracked</small></span></div>
           <div><Icon name="check" size={20} style={{ color: "var(--green)" }} /><span><b>{good}</b><small>Approved</small></span></div>
           <div><Icon name="clock" size={20} style={{ color: "var(--blue,#3b82f6)" }} /><span><b>{review}</b><small>Under review</small></span></div>
@@ -676,11 +690,11 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
         </div>
         <div className="pv-card">
           <div className="pv-h">Unit economics · {SCEN_DEF.find((s) => s.key === sel).label}</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 8, marginBottom: 14 }}>
+          <div className="pv-ue">
             {[["Price", money(e.price)], ["COGS", money(e.cogs)], ["Gross margin", pct(e.gm)], ["Contribution", money(e.contrib)]].map(([l, v], i) => <div key={l}><div style={{ fontSize: 19, fontWeight: 750, color: i === 2 ? "var(--accent-ink)" : "var(--ink)" }} className="hw-num">{v}</div><div style={{ fontSize: 11.5, color: "var(--ink3)" }}>{l}</div></div>)}
           </div>
           <div className="hw-eyebrow" style={{ marginBottom: 6 }}>COGS breakdown</div>
-          {parts.map(([l, v, ic]) => <div key={l} style={{ display: "grid", gridTemplateColumns: "18px 1fr 64px 90px 36px", gap: 8, alignItems: "center", fontSize: 12.5, padding: "5px 0" }}><Icon name={ic} size={14} style={{ color: "var(--ink3)" }} /><span>{l}</span><b className="hw-num" style={{ textAlign: "right", fontWeight: 600 }}>{money(v)}</b><div className="pv-bar"><i style={{ width: (cogs ? (v / cogs) * 100 : 0) + "%" }} /></div><span className="hw-num" style={{ textAlign: "right", color: "var(--ink3)" }}>{cogs ? Math.round((v / cogs) * 100) : 0}%</span></div>)}
+          {parts.map(([l, v, ic]) => <div key={l} className="pv-cogs"><Icon name={ic} size={14} style={{ color: "var(--ink3)" }} /><span>{l}</span><b className="hw-num" style={{ textAlign: "right", fontWeight: 600 }}>{money(v)}</b><div className="pv-bar"><i style={{ width: (cogs ? (v / cogs) * 100 : 0) + "%" }} /></div><span className="hw-num" style={{ textAlign: "right", color: "var(--ink3)" }}>{cogs ? Math.round((v / cogs) * 100) : 0}%</span></div>)}
           <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, background: "var(--sunken)", borderRadius: 8, padding: "8px 10px", marginTop: 8 }}><span>Total COGS</span><span className="hw-num">{money(cogs)}</span></div>
           <div style={{ fontSize: 12.5, color: "var(--ink2)", marginTop: 10 }}>Year-one revenue at {num(A.volume).toLocaleString()} units: <b>{money(e.revenue, 0)}</b></div>
         </div>
@@ -766,7 +780,7 @@ function GatesTab({ program, d, onUpdate, reload }) {
   const crit = rd && !stale ? rd.checklist || [] : [];
   return <div className="pv-grid">
     <div className="pv-main">
-      <div style={{ display: "grid", gridTemplateColumns: "260px minmax(0,1fr)", gap: 16, alignItems: "start" }}>
+      <div className="pv-gates-lay">
         <div className="pv-card" style={{ padding: 10 }}>
           {V3_STAGES.map((s, i) => { const g = d.gates.find((x) => x.to_stage === s.key && x.decision === "approved"); const st = i < cur ? "done" : i === cur ? "on" : ""; return <div key={s.key} className={"pv-gate" + (st === "on" ? " on" : "")} style={{ cursor: "default" }}>
             <span style={{ width: 22, height: 22, borderRadius: 11, display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid " + (st ? "var(--accent)" : "var(--line2)"), background: st === "done" ? "var(--accent)" : "var(--surface)", color: "#fff", flex: "none" }}>{st === "done" ? <Icon name="check" size={12} sw={2.8} /> : st === "on" ? <span style={{ width: 8, height: 8, borderRadius: 4, background: "var(--accent)" }} /> : null}</span>

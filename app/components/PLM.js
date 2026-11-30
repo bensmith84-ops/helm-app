@@ -2822,9 +2822,10 @@ function AIAgentTab({ program }) {
   );
 
   return (
-    <div style={{ display: "flex", height: "calc(100vh - 260px)", gap: 0 }}>
+    <div className="ai-tab" style={{ display: "flex", height: "calc(100vh - 260px)", gap: 0 }}>
+      <style>{`@container pv (max-width:720px){.ai-tab{flex-direction:column!important;height:auto!important;min-height:calc(100vh - 260px)}.ai-tab>.ai-side{width:100%!important;max-height:170px;border-right:none!important;border-bottom:1px solid var(--line)}.ai-tab>.ai-main{min-height:520px}}`}</style>
       {/* Conversation sidebar */}
-      <div style={{ width: 220, borderRight: `1px solid ${T.border}`, display: "flex", flexDirection: "column", flexShrink: 0 }}>
+      <div className="ai-side" style={{ width: 220, borderRight: `1px solid ${T.border}`, display: "flex", flexDirection: "column", flexShrink: 0 }}>
         <div style={{ padding: "10px 12px", borderBottom: `1px solid ${T.border}` }}>
           <button onClick={startNew} style={{ width: "100%", padding: "8px 12px", fontSize: 12, fontWeight: 700, background: T.accent, color: "#fff", border: "none", borderRadius: 8, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}>
             + New Conversation
@@ -2850,7 +2851,7 @@ function AIAgentTab({ program }) {
       </div>
 
       {/* Chat area */}
-      <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+      <div className="ai-main" style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
         {/* Header */}
         <div style={{ padding: "6px 16px", borderBottom: `1px solid ${T.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flexWrap: "wrap" }}>
