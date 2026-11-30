@@ -134,6 +134,30 @@ Research real ingredient options and suppliers with web_search and web_fetch, th
 Read the program (get_program), its formulations (get_formulation), claims and evidence (get_claims) and test results (get_test_results). Screen the ingredients (screen_ingredients). Check any regulatory point that decides a rating with web_search. Then call submit_result once.`,
   stage_readiness: `# Task: stage-gate readiness review
 Read the program (get_program), formulations, test results, open issues, claims and sourcing (get_sourcing). Judge readiness to move from the current stage to the next using what a disciplined stage-gate process expects at that stage (e.g. feasibility needs a target formula and cost estimate; development needs lab-scale formulas meeting performance targets and initial stability; validation needs production-scale runs, final QC, claims substantiated and regulatory sign-off). Base every checklist status on evidence from the tools; if there's no evidence, mark it not_started. Then call submit_result once.`,
+  copilot_plan: `# Task: plan the program's next moves (you are the program's copilot)
+Read the program (get_program), then whatever decides the plan: formulations and their analysis, sourcing (get_sourcing), claims (get_claims), test results, experiments. A gate checklist computed from Helm data is in the context; trust it for what exists.
+Then call submit_result once with:
+- headline: 1-2 plain sentences on where the program really stands and what unblocks it. Name concrete gaps; no generic advice.
+- moves: 3-6 next moves, most important first. Use a kind the app can run when one fits: source_cm (find contract manufacturers), source_rm (source raw materials for the formula), source_packaging, draft_formula, design_experiment, claims_review, stage_readiness, set_launch_date, set_price, setup_claims, link_project; otherwise ask (a question for the chemist chat, put it in prompt). Each move: title (imperative, short), why (one sentence citing this program's data), priority blocker|gap|improve, effort (e.g. "~4 min agent run" or "2 min with you"), cta (button text, 1-3 words), prompt (for ask/draft_formula/design_experiment: the exact request to send the agent).
+- questions: 0-3 questions only the team can answer that would change the plan (e.g. target markets, volume), each with 2-5 short options.
+Do not invent facts about the program. Don't repeat a move that the data shows is already done.`,
+  intake: `# Task: draft a new product program from a short description
+Turn the description into a program brief for Earth Breeze. Use web_search/web_fetch to benchmark 2-5 real competitor products (name, price and pack size as published, with the page) and to check any rule the claims or market raise. Then call submit_result once.
+- Keep what the description says; infer the rest sensibly and say so in open_questions when it's a guess.
+- target_unit_price only if the description gives or implies it; target_launch_date as YYYY-MM-DD, proposed from typical lead times for this format (formula, CM onboarding, stability, artwork), at least 6 months out.
+- benchmarks and regulatory notes: only with a url you found in this conversation.
+- first_moves: which of source_cm, draft_formula, setup_claims, benchmark, link_project make sense to start now.`,
+  source_cm: `# Task: find contract manufacturers for a program
+Use the brief in the question and the program data. Search for real small-to-mid-size or specialist contract manufacturers (not brand owners) that make this format, and open their own sites to check capabilities, certifications and location. Then call submit_result once.
+- Only include a company you found a page for in this conversation; that page is source_url. Website only if verified.
+- fit_score 0-100 against the brief (format and equipment, must-haves, scale band, location relative to the fulfilment sites named).
+- why: one or two sentences, starting with what the source verifies. risks: what's unknown or a concern (MOQ, certifications not shown, distance).
+- Aim for 5-8 results. Fewer real ones beat more guessed ones.`,
+  source_packaging: `# Task: find packaging suppliers for a program
+Same rules as finding contract manufacturers, for the packaging format in the brief (bottles, triggers, pouches, cartons, mailers). Prefer suppliers whose material and recyclability claims fit the program's claims. Only companies with a page from this conversation; then call submit_result once.`,
+  source_rm: `# Task: source raw materials for a program's formula
+For each ingredient listed in the question, find 1-3 real grades and suppliers (producer or distributor) that fit the function, claims and restrictions. Search and open supplier pages; use search_ingredient_library and get_sourcing to see what Earth Breeze already has. Then call submit_result once.
+- for_item = the formula ingredient the result is for. offering = grade or trade name. Only include a supplier with a page from this conversation (source_url). price_note only if published.`,
   suggest_providers: `# Task: suggest providers for an RFP
 Find 4-8 real, specialist contract manufacturers or suppliers that fit the RFP line items, with web_search and web_fetch. Only include companies you found a page for in this conversation, with that page as website or source_url. Then call submit_result once.`,
 };

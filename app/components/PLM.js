@@ -14,6 +14,7 @@ import PLMLibraryView from "./PLMLibrary";
 import { renderMarkdown } from "./plmMarkdown";
 import { askAdvisor } from "../lib/rdAdvisor";
 import ProgramWorkspace from "./PLMProgram";
+import { IntakeModal, CopilotBriefing } from "./PLMCopilot";
 const PrintBatchRecord = lazy(() => import("./PrintBatchRecord"));
 const PLMSourcingTab  = lazy(() => import("./PLMSourcingTab"));
 const PrintFormulaSheet = lazy(() => import("./PrintFormulaSheet"));
@@ -3337,6 +3338,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
   const setLayout = (v) => { _setLayout(v); try { localStorage.setItem("helm_plm_layout", v); } catch {} };
   const [runwayMode, setRunwayMode] = useState("programs");
   const [showNew, setShowNew]   = useState(false);
+  const [showIntake, setShowIntake] = useState(false);
   const [search, setSearch]     = useState("");
   const [allSkus, setAllSkus]   = useState([]);
   const [linkCounts, setLinkCounts] = useState({});
@@ -3382,7 +3384,8 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
         <div style={{ display:"flex",alignItems:"center",gap:18,flexWrap:"wrap",minHeight:36 }}>
           <h1>Product lifecycle</h1>
           <div style={{ display:"flex",gap:18,flexWrap:"wrap",flex:1 }}>{stats.map(k=><span key={k.label} className="plm-stat"><b style={k.warn&&k.val?{ color:T.red }:undefined}>{k.val}</b>{k.label}</span>)}</div>
-          <button className="hw-btn primary" onClick={()=>setShowNew(true)}><Icon name="plus" size={15} sw={2.2} />New program</button>
+          <button className="hw-btn" onClick={()=>setShowNew(true)}><Icon name="plus" size={15} sw={2.2} />Blank program</button>
+          <button className="hw-btn primary" onClick={()=>setShowIntake(true)}><Icon name="spark" size={15} />New program</button>
         </div>
         <div className="hw-tabs" style={{ marginTop:8 }}>
           {[["programs","Programs","list"],["runway","Runway","timeline"],["dashboard","Dashboard","chart"],["library","Library","folder"],["ai","AI agent","zap"]].map(([k,label,icon])=>(
@@ -3412,6 +3415,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
           :loading?<div style={{ color:T.text3,fontSize:13 }}>Loading programs…</div>:<Runway programs={programs} stages={STAGES} onOpen={setSelected} />}
         </div>
       </>) : (<>
+        {!loading&&<CopilotBriefing programs={programs} onOpen={setSelected} onNew={()=>setShowIntake(true)} />}
         <div className="plm-bar">
           <Seg value={scope} options={[["flight","In flight"],["launched","Launched"],["all","All"]]} onChange={setScope} />
           <Seg value={layout} options={[["list","List"],["board","Board"]]} onChange={setLayout} />
@@ -3454,6 +3458,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
         )}
       </>)}
       {showNew&&<NewProgramModal onClose={()=>setShowNew(false)} onCreated={handleCreated} orgId={orgId} />}
+      {showIntake&&<IntakeModal onClose={()=>setShowIntake(false)} onCreated={p=>{setShowIntake(false);handleCreated(p);}} />}
     </PlmShell>
   );
 }
