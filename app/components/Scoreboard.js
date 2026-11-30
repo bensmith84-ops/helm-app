@@ -6,6 +6,7 @@ import { useAuth } from "../lib/auth";
 import { T } from "../tokens";
 import { useResponsive } from "../lib/responsive";
 const ShopifySkuSetup = lazy(() => import("./ShopifySkuSetup"));
+const ScoreboardChannels = lazy(() => import("./ScoreboardChannels"));
 
 const ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVwYmpkbW55a2hldWJ4a3VrbnVqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIxNDI3OTcsImV4cCI6MjA4NzcxODc5N30.pvTTkiZWNDPuo-Fdzm54uy8w1mlx0AjB5jtFm3MeGq4";
 const BASE = "https://upbjdmnykheubxkuknuj.supabase.co/functions/v1";
@@ -1125,7 +1126,7 @@ export default function ScoreboardView() {
         <div style={{ display:"flex", gap:8, alignItems:"center" }}>
           {/* Tab selector */}
           <div style={{ display:"flex", background:T.surface2, border:`1px solid ${T.border}`, borderRadius:6, overflow:"hidden" }}>
-            {[["overview","Overview"],["monthly","Monthly"],["daily","Daily"],["shopify","🛒 Shopify SKUs"],["chat","🤖 AI Chat"]].map(([k,l]) => (
+            {[["overview","Overview"],["monthly","Monthly"],["daily","Daily"],["channels","Channels"],["shopify","🛒 Shopify SKUs"],["chat","🤖 AI Chat"]].map(([k,l]) => (
               <button key={k} onClick={()=>setActiveTab(k)} style={{ padding:"5px 12px", fontSize:12, fontWeight:600, border:"none", cursor:"pointer", background:activeTab===k?T.accent:"transparent", color:activeTab===k?"#fff":T.text3, transition:"all 0.12s" }}>{l}</button>
             ))}
           </div>
@@ -1820,6 +1821,9 @@ export default function ScoreboardView() {
 
         {/* Shopify SKU tab */}
         {activeTab === "shopify" && <ShopifySkuTab />}
+
+        {/* Revenue by channel */}
+        {activeTab === "channels" && <Suspense fallback={<div style={{ padding:30, color:T.text3, fontSize:13 }}>Loading channels…</div>}><ScoreboardChannels /></Suspense>}
 
         {/* AI Chat tab */}
         {activeTab === "chat" && (
