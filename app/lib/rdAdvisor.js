@@ -19,3 +19,22 @@ export async function askAdvisor(body) {
     return { success: false, error: String(e?.message || e) };
   }
 }
+
+// PLM copilot on helm-api (/plm-copilot): plans, intake briefs and sourcing runs.
+// Each run is saved in plm_agent_runs by the server, so callers may forget the promise.
+export async function callCopilot(body) {
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  if (!token) return { success: false, error: "Session expired. Refresh the page and try again." };
+  try {
+    const res = await fetch(`${HELM_API_BASE}/plm-copilot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({ success: false, error: `The copilot returned ${res.status}` }));
+    if (!res.ok && data.success !== false) return { success: false, error: data.error || `The copilot returned ${res.status}` };
+    return data;
+  } catch (e) {
+    return { success: false, error: String(e?.message || e) };
+  }
+}

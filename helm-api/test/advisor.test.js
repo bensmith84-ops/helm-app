@@ -168,6 +168,7 @@ function fakeFetch(tables) {
     if (u.endsWith('/auth/v1/user')) return ok({ id: 'u1', email: 'ben@example.com' });
     const path = u.split('/rest/v1')[1];
     if (opts.method === 'POST') { const t = path.slice(1); const body = JSON.parse(opts.body); return ok(Array.isArray(body) ? await db.insertMany(t, body) : [await db.insert(t, body)]); }
+    if (opts.method === 'PATCH') { const [t, qs] = path.slice(1).split('?'); const id = decodeURIComponent((qs.match(/id=eq\.([^&]+)/) || [])[1] || ''); const rows = (tables[t] || []).filter((r) => String(r.id) === id); rows.forEach((r) => Object.assign(r, JSON.parse(opts.body))); return ok(rows); }
     return ok(await db.get(path));
   };
 }
@@ -208,4 +209,46 @@ test('restClient: bulk insert sends every row with the same keys', async () => {
   await db.insertMany('plm_ai_messages', [{ conversation_id: 'c', role: 'user', content: 'q' }, { conversation_id: 'c', role: 'assistant', content: 'a', tokens_in: 3, tokens_out: 4 }]);
   assert.deepEqual(Object.keys(sent[0]).sort(), Object.keys(sent[1]).sort());
   assert.equal(sent[0].tokens_in, null); assert.equal(sent[1].tokens_out, 4);
+});
+
+async function callCopilot(body, scriptedResponses) {
+  process.env.ANTHROPIC_API_KEY = 'test';
+  const routes = {}; const app = { post: (p, h) => (routes[p] = h), all: () => {} };
+  const t = TABLES(); t.org_memberships = [{ user_id: 'u1', org_id: 'o1', is_active: true, role: 'admin' }];
+  const client = scripted(scriptedResponses);
+  require('../src/routes/plm-copilot')(app, { pool: {}, verifyFirebase: async () => { throw new Error('not firebase'); }, anthropicFactory: () => client, fetchImpl: fakeFetch(t) });
+  let out; const res = { status: () => res, json: (x) => (out = x) };
+  await routes['/plm-copilot']({ headers: { authorization: 'Bearer tok' }, body }, res);
+  return { out, client, tables: t };
+}
+
+test('copilot: sourcing run keeps only verified companies and saves the run as done', async () => {
+  const { out, tables } = await callCopilot({ action: 'source', kind: 'source_cm', program_id: 'p1', brief: { product: 'Liquid stain remover spray', market: 'US' } }, [
+    { stop_reason: 'tool_use', content: [
+      { type: 'web_search_tool_result', tool_use_id: 's1', content: [{ type: 'web_search_result', url: 'https://fillco.example/liquids' }] },
+      { type: 'tool_use', id: 'x', name: 'submit_result', input: { results: [
+        { supplier_name: 'FillCo', source_url: 'https://fillco.example/liquids', website: 'https://fillco.example', fit_score: 88.4, why: 'Site lists trigger-spray filling.' },
+        { supplier_name: 'Ghost Labs', source_url: 'https://ghost.example', fit_score: 95, why: 'x' }] } } ] },
+  ]);
+  assert.equal(out.success, true);
+  assert.equal(out.run.status, 'done');
+  assert.equal(out.run.result.results.length, 1); assert.equal(out.run.result.dropped_unverified, 1);
+  assert.equal(out.run.result.results[0].fit_score, 88);
+  const saved = tables.plm_agent_runs[0];
+  assert.equal(saved.kind, 'source_cm'); assert.equal(saved.status, 'done'); assert.equal(saved.org_id, 'o1');
+});
+
+test('copilot: plan runs without web tools and returns moves', async () => {
+  const { out, client } = await callCopilot({ action: 'plan', program_id: 'p1', checklist: '- Formula drafted: no' }, [
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'x', name: 'submit_result', input: { headline: 'No formula yet.', moves: [{ kind: 'draft_formula', title: 'Draft a formula', why: 'None exists.', priority: 'blocker', cta: 'Draft' }] } }] },
+  ]);
+  assert.equal(out.success, true);
+  assert.equal(out.run.result.moves[0].kind, 'draft_formula');
+  assert.ok(!client.calls[0].tools.some((t) => t.type && t.type.startsWith('web_')), 'no web tools for a plan');
+});
+
+test('copilot: a failed run is marked failed', async () => {
+  const { out, tables } = await callCopilot({ action: 'plan', program_id: 'p1' }, [{ stop_reason: 'end_turn', content: [{ type: 'text', text: 'hmm' }] }, { stop_reason: 'end_turn', content: [{ type: 'text', text: 'still no' }] }]);
+  assert.equal(out.success, false);
+  assert.equal(tables.plm_agent_runs[0].status, 'failed');
 });

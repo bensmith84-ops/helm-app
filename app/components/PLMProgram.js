@@ -9,6 +9,7 @@ import { askAdvisor } from "../lib/rdAdvisor";
 import { Icon, Chip, Seg, Modal, Progress, Avatar } from "./work/ui";
 import { renderMarkdown } from "./plmMarkdown";
 import * as C from "../../helm-api/src/lib/advisor/calc";
+import { CopilotPanel, GuidedFlow } from "./PLMCopilot";
 
 // ───────────────────────── constants ─────────────────────────
 export const V3_STAGES = [
@@ -19,7 +20,7 @@ export const V3_STAGES = [
 const STAGE_IX = Object.fromEntries(V3_STAGES.map((s, i) => [s.key, i]));
 const PRIORITY_TONE = { critical: "coral", high: "amber", medium: "amber", low: "slate" };
 const TABS = [
-  { key: "overview", label: "Overview", icon: "home" },
+  { key: "overview", label: "Copilot", icon: "spark" },
   { key: "formula", label: "Formula", icon: "flask" },
   { key: "sourcing", label: "Sourcing", icon: "factory" },
   { key: "claims", label: "Claims & Legal", icon: "stamp" },
@@ -321,7 +322,7 @@ const Empty = ({ children }) => <div className="pv-empty" style={{ padding: "6px
 const Check = ({ ok, warn, children }) => <div className="pv-check"><Icon name={ok ? "check" : "alert"} size={15} className="ic" style={{ color: ok ? "var(--green)" : warn ? "var(--amber)" : "var(--coral)" }} /><span>{children}</span></div>;
 
 // ───────────────────────── Overview ─────────────────────────
-function OverviewTab({ program, d, ask, go, navigateToProject, formula }) {
+function OverviewTab({ program, d, ask, go, navigateToProject, formula, reload, onUpdate, openFlow }) {
   const t = today(); const health = programHealth(program, d); const cur = STAGE_IX[program.current_stage] ?? 0;
   const gateDone = (k) => d.gates.find((g) => g.to_stage === k && g.decision === "approved");
   const pricing = program.cost_scenarios || {}; const base = (pricing.scenarios || []).find((s) => s.key === (pricing.selected || "base"));
@@ -353,6 +354,7 @@ function OverviewTab({ program, d, ask, go, navigateToProject, formula }) {
   const prjSpan = d.projects.map((p) => { const ts = d.tasks.filter((x) => x.project_id === p.id); const st = ts.map((x) => ymd(x.start_date || x.created_at)).filter(Boolean).sort()[0]; const en = ts.map((x) => ymd(x.due_date)).filter(Boolean).sort().pop(); return { p, st, en, done: ts.filter((x) => ["done", "cancelled"].includes(x.status)).length, n: ts.length }; }).filter((x) => x.st && x.en);
   return <div className="pv-grid">
     <div className="pv-main">
+      <CopilotPanel program={program} d={d} formula={formula} ask={ask} go={go} onUpdate={onUpdate} reload={reload} openFlow={openFlow} />
       <div className="pv-card">
         <div className="pv-h">Stage gate<span className="sp" /><button className="hw-btn ghost sm" onClick={() => go("gates")}>View stage gates<Icon name="arrowR" size={13} /></button></div>
         <div className="pv-step">{V3_STAGES.filter((s) => s.key !== "launch_ready").map((s) => { const i = STAGE_IX[s.key]; const st = i < cur ? "done" : i === cur ? "on" : ""; const g = gateDone(s.key); return <div key={s.key} className={st}><span className="dot">{st === "done" && <Icon name="check" size={13} sw={2.6} />}</span><span className="lb">{s.label}</span><span className="dt">{st === "done" ? (g ? "Approved " + fmtD(g.decision_date || g.review_date, { month: "short", day: "numeric" }) : "Completed") : st === "on" ? (program.stage_entered_at ? "Since " + fmtD(program.stage_entered_at, { month: "short", day: "numeric" }) : "In progress") : ""}</span></div>; })}</div>
@@ -496,7 +498,7 @@ function FormulaTab({ program, d, ask, setView }) {
 
 // ───────────────────────── Sourcing ─────────────────────────
 const SRC_TYPES = [["ingredient", "Ingredients", "flask"], ["contract_manufacturer", "Manufacturers", "factory"], ["packaging", "Packaging", "box"], ["other", "Other", "layers"]];
-function SourcingTab({ program, d, ask, setView }) {
+function SourcingTab({ program, d, ask, setView, openFlow }) {
   const [type, setType] = useState("ingredient"); const [q, setQ] = useState("");
   const rows = d.sourcing.filter((s) => (s.sourcing_type || "other") === type && (!q || `${s.name} ${s.supplier_name}`.toLowerCase().includes(q.toLowerCase())));
   const all = d.sourcing.filter((s) => (s.sourcing_type || "other") === type);
@@ -521,7 +523,8 @@ function SourcingTab({ program, d, ask, setView }) {
           <div style={{ position: "relative", flex: 1, minWidth: 200, maxWidth: 360 }}><Icon name="search" size={15} style={{ position: "absolute", left: 10, top: 9, color: "var(--ink3)" }} /><input className="hw-input" style={{ paddingLeft: 32, height: 34 }} placeholder="Search suppliers or items…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
           <span style={{ flex: 1 }} />
           <button className="hw-btn" onClick={() => setView("rfps")}><Icon name="plus" size={14} />Add supplier or RFP</button>
-          <button className="hw-btn primary" onClick={() => ask(type === "contract_manufacturer" ? `Find and qualify contract manufacturers for ${program.name} (${program.category || "home care"}) that can serve ${(program.target_markets_v2 || []).join(", ") || "our markets"}. Rank them and say what's verified.` : type === "packaging" ? `Find packaging suppliers for ${program.name} that fit its claims and sustainability goals.` : `Review ${program.name}'s formula ingredients and find better or alternative suppliers for the ones with no approved source, cost pressure or claim risk.`, "sourcing")}><Icon name="spark" size={14} />Run AI sourcing</button>
+          <button className="hw-btn primary" onClick={() => openFlow(type === "contract_manufacturer" ? "source_cm" : type === "packaging" ? "source_packaging" : "source_rm")}><Icon name="spark" size={14} />{type === "contract_manufacturer" ? "Find manufacturers" : type === "packaging" ? "Find packaging" : "Source raw materials"}</button>
+          <button className="hw-btn" onClick={() => ask(type === "contract_manufacturer" ? `Find and qualify contract manufacturers for ${program.name} (${program.category || "home care"}) that can serve ${(program.target_markets_v2 || []).join(", ") || "our markets"}. Rank them and say what's verified.` : type === "packaging" ? `Find packaging suppliers for ${program.name} that fit its claims and sustainability goals.` : `Review ${program.name}'s formula ingredients and find better or alternative suppliers for the ones with no approved source, cost pressure or claim risk.`, "sourcing")}>Ask the sourcing agent</button>
         </div>
         {!rows.length ? <div style={{ padding: 18 }}><Empty>{all.length ? "Nothing matches that search." : `No ${SRC_TYPES.find((x) => x[0] === type)[1].toLowerCase()} tracked yet. Run AI sourcing, or add one under RFPs & suppliers.`}</Empty></div> : <div style={{ overflowX: "auto" }}><table className="pv-tbl">
           <thead><tr><th style={{ paddingLeft: 16 }}>{type === "contract_manufacturer" ? "Manufacturer" : "Supplier"}</th><th>{type === "contract_manufacturer" ? "Scope" : "Item"}</th><th>Status</th><th className="r">Lead time</th><th className="r">MOQ</th><th className="r">Best price</th><th>Evidence</th></tr></thead>
@@ -821,9 +824,11 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
   const { orgId } = useAuth();
   const [tab, setTab] = useState(initialTab || "overview"); const [view, setView] = useState({}); const [drawer, setDrawer] = useState(null); const [menu, setMenu] = useState(false);
   const [d, reload] = useProgramData(program, orgId);
+  const [flow, setFlow] = useState(null);
+  const openFlow = useCallback((kind, brief) => setFlow({ kind, brief, at: Date.now() }), []);
   const formula = useMemo(() => (d ? formulaStats(d, currentFormula(d.forms)) : null), [d]);
   const ask = useCallback((prompt, mode) => setDrawer({ prompt, mode, at: Date.now() }), []);
-  const go = (t) => { setTab(t); };
+  const go = (t, sub) => { setTab(t); if (sub) setView((p) => ({ ...p, [t]: sub })); };
   const sv = view[tab] || (SUBVIEWS[tab] ? SUBVIEWS[tab][0][0] : "workspace");
   const setSv = (v) => setView((p) => ({ ...p, [tab]: v }));
   const cur = STAGE_IX[program.current_stage] ?? 0; const stage = V3_STAGES[cur];
@@ -832,11 +837,11 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
   const counts = d ? { formula: d.forms.length, sourcing: d.sourcing.length, claims: d.claims.length || (program.desired_claims || []).length, launch: d.issues.filter((i) => i.status !== "resolved" && i.status !== "closed").length } : {};
   const body = () => {
     if (!d) return <div style={{ padding: 40, color: "var(--ink3)" }}>Loading program…</div>;
-    if (tab === "overview") return <OverviewTab program={program} d={d} ask={ask} go={go} navigateToProject={navigateToProject} formula={formula} />;
+    if (tab === "overview") return <OverviewTab program={program} d={d} ask={ask} go={go} navigateToProject={navigateToProject} formula={formula} reload={reload} onUpdate={onUpdate} openFlow={openFlow} />;
     if (tab === "agent") return <div style={{ padding: "18px 28px" }}>{L.AIAgentTab && <L.AIAgentTab program={program} />}</div>;
     const legacyView = (el) => <div style={{ padding: "18px 28px 32px", background: "var(--surface)", minHeight: "100%" }}><Suspense fallback={<div style={{ color: "var(--ink3)" }}>Loading…</div>}>{el}</Suspense></div>;
     if (tab === "formula") return sv === "editor" ? legacyView(L.FormulationsTab && <L.FormulationsTab programId={program.id} />) : sv === "experiments" ? legacyView(L.ExperimentsTab && <L.ExperimentsTab programId={program.id} />) : sv === "trials" ? legacyView(L.TrialsTab && <L.TrialsTab programId={program.id} />) : <FormulaTab program={program} d={d} ask={ask} setView={setSv} />;
-    if (tab === "sourcing") return sv === "rfps" ? legacyView(L.PLMSourcingTab && <L.PLMSourcingTab program={program} />) : sv === "gm" ? legacyView(L.GMScenarioTab && <L.GMScenarioTab program={program} />) : <SourcingTab program={program} d={d} ask={ask} setView={setSv} />;
+    if (tab === "sourcing") return sv === "rfps" ? legacyView(L.PLMSourcingTab && <L.PLMSourcingTab program={program} />) : sv === "gm" ? legacyView(L.GMScenarioTab && <L.GMScenarioTab program={program} />) : <SourcingTab program={program} d={d} ask={ask} setView={setSv} openFlow={openFlow} />;
     if (tab === "claims") return sv === "evidence" ? legacyView(L.ClaimsSubstantiationTab && <L.ClaimsSubstantiationTab program={program} onUpdate={onUpdate} />) : sv === "regulatory" ? legacyView(L.RegClaimsTab && <L.RegClaimsTab programId={program.id} />) : sv === "tests" ? legacyView(L.TestResultsTab && <L.TestResultsTab programId={program.id} />) : <ClaimsTab program={program} d={d} ask={ask} setView={setSv} />;
     if (tab === "pricing") return <PricingTab program={program} d={d} ask={ask} onUpdate={onUpdate} formula={formula} />;
     if (tab === "timeline") return sv === "projects" ? legacyView(L.LinkedWorkTab && <L.LinkedWorkTab programId={program.id} navigateTo={navigateTo} navigateToProject={navigateToProject} />) : <TimelineTab program={program} d={d} ask={ask} navigateToProject={navigateToProject} setView={setSv} />;
@@ -874,5 +879,6 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
     {SUBVIEWS[tab] && <div className="plm-bar" style={{ padding: "8px 28px" }}><div className="hw-seg">{SUBVIEWS[tab].map(([k, l]) => <button key={k} className={sv === k ? "on" : ""} onClick={() => setSv(k)}>{l}</button>)}</div></div>}
     <div className="pv-body">{body()}</div>
     <AgentDrawer program={program} open={drawer} onClose={() => setDrawer(null)} />
+    {flow && d && <GuidedFlow key={flow.at} program={program} formula={formula} kind={flow.kind} initialBrief={flow.brief} onClose={() => setFlow(null)} onDone={reload} go={go} />}
   </div>;
 }

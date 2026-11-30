@@ -34,6 +34,8 @@ function restClient({ base, headers, fetchImpl = fetch }) {
     insert: (table, row) => call('POST', `/${table}`, { body: row, prefer: 'return=representation' }).then((d) => (Array.isArray(d) ? d[0] : d)),
     // PostgREST bulk inserts need every row to carry the same keys; fill gaps with null.
     insertMany: (table, rows) => call('POST', `/${table}`, { body: sameKeys(rows), prefer: 'return=representation' }),
+    // PATCH rows matching a PostgREST filter, e.g. update('plm_agent_runs', `id=eq.${id}`, {...}).
+    update: (table, filter, patch) => call('PATCH', `/${table}?${filter}`, { body: patch, prefer: 'return=representation' }),
   };
 }
 function sameKeys(rows) {
@@ -139,9 +141,10 @@ async function runAdvisor(opts) {
   const { client, db, mode = 'chemist', task = null, resultSchema = null } = opts;
   const { blocks, persona } = buildSystem(mode, task);
   const system = [...blocks, { type: 'text', text: await contextBlock(db, opts) }];
+  const maxSearch = opts.maxSearch ?? persona.maxSearch, maxFetch = opts.maxFetch ?? persona.maxFetch;
   const serverTools = [
-    { type: 'web_search_20250305', name: 'web_search', max_uses: persona.maxSearch },
-    { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: persona.maxFetch, citations: { enabled: true }, max_content_tokens: 12000 },
+    ...(maxSearch > 0 ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: maxSearch }] : []),
+    ...(maxFetch > 0 ? [{ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: maxFetch, citations: { enabled: true }, max_content_tokens: 12000 }] : []),
   ];
   const submit = resultSchema ? [{ name: 'submit_result', description: 'Submit the final structured result. Call exactly once, when your research is done.', input_schema: resultSchema }] : [];
   const tools = [...serverTools, ...(opts.allowWrites === false ? READ_TOOLS : ALL_TOOLS), ...submit];
