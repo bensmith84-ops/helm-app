@@ -40,19 +40,35 @@ function redact(t) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Gorgias rate-limits the whole account (40 requests / 20 s for API keys, shared
+// with every other integration). Pace ourselves to at most half of that, slow
+// down further when the account is busy, and on 429 wait as told. Running out of
+// time is not an error: the run stops and the next one carries on.
+const pace = { next: 0, calls: 0, limited: 0 };
+const MIN_GAP_MS = parseInt(process.env.GORGIAS_MIN_GAP_MS || '1000', 10);
+function budgetStop(msg) { return Object.assign(new Error(msg), { budget: true }); }
 async function gget(cfg, path, fetchImpl, deadline) {
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const waitPace = pace.next - Date.now();
+    if (waitPace > 0) { if (Date.now() + waitPace > deadline) throw budgetStop('out of time'); await sleep(waitPace); }
     const r = await fetchImpl(cfg.base + path, { headers: { Authorization: cfg.auth, Accept: 'application/json' } });
+    pace.calls++;
+    const used = String(r.headers?.get?.('x-gorgias-account-api-call-limit') || '').split('/').map(Number);
+    const busy = used.length === 2 && used[1] ? used[0] / used[1] : 0;
+    pace.next = Date.now() + (busy > 0.75 ? MIN_GAP_MS * 4 : busy > 0.5 ? MIN_GAP_MS * 2 : MIN_GAP_MS);
     if (r.status === 429) {
-      const wait = Math.min(20000, (parseFloat(r.headers?.get?.('retry-after')) || 2) * 1000);
-      if (Date.now() + wait > deadline) throw Object.assign(new Error('rate limited'), { budget: true });
+      pace.limited++;
+      const ra = parseFloat(r.headers?.get?.('retry-after'));
+      const wait = Math.min(60000, Math.max(2000, (Number.isFinite(ra) ? ra * 1000 : 0), 2000 * 2 ** Math.min(attempt, 4)));
+      pace.next = Date.now() + wait;
+      if (Date.now() + wait > deadline) throw budgetStop('rate limited');
       await sleep(wait); continue;
     }
     if (r.status === 401 || r.status === 403) throw new Error(`Gorgias refused the API key (${r.status}). Check GORGIAS_EMAIL matches the user who created the key.`);
     if (!r.ok) throw new Error(`Gorgias ${path.split('?')[0]}: HTTP ${r.status}`);
     return r.json();
   }
-  throw new Error('Gorgias kept rate-limiting');
+  throw budgetStop('rate limited');
 }
 
 // Walk a list newest-first from `cursor`, handing each page to onPage, until an
@@ -256,6 +272,7 @@ async function syncGorgias({ pool, orgId, budgetMs = 600000, maxTickets = 600, f
   const cfg = config();
   if (!cfg) return { skipped: 'not_connected' };
   const started = now(); const deadline = started + budgetMs;
+  pace.calls = 0; pace.limited = 0;
   await pool.query(`INSERT INTO plm_sync_state (org_id, source) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [orgId, SOURCE]);
   const lock = await pool.query(
     `UPDATE plm_sync_state SET locked_until = now() + make_interval(secs => $3) WHERE org_id = $1 AND source = $2
@@ -267,20 +284,23 @@ async function syncGorgias({ pool, orgId, budgetMs = 600000, maxTickets = 600, f
   try {
     if (!st.cutoff) st.cutoff = new Date(started - (parseInt(process.env.GORGIAS_BACKFILL_DAYS || '365', 10)) * 864e5).toISOString();
     // Messages, then surveys: catch up on new items first, then continue the backfill.
-    for (const [kind, key, save] of [['messages', 'msg', saveMessages], ['satisfaction-surveys', 'csat', saveSurveys]]) {
+    // Fetching gets at most 55% (messages) and 65% (surveys) of the run, so the
+    // AI sorting always gets time.
+    for (const [kind, key, save, share] of [['messages', 'msg', saveMessages, 0.55], ['satisfaction-surveys', 'csat', saveSurveys, 0.65]]) {
+      const fetchBy = Math.min(deadline, started + budgetMs * share);
       const s = st[key] || (st[key] = {});
       const o = out[kind === 'messages' ? 'messages' : 'surveys'];
       let saved = 0; const onPage = async (items) => { saved += await save(pool, orgId, items); };
       if (s.newest) {
         const top = s.top || { cursor: null, stopAt: s.newest, maxAt: null };
-        const r = await walk(cfg, kind, { cursor: top.cursor, stopAt: top.stopAt, deadline, fetchImpl, onPage });
+        const r = await walk(cfg, kind, { cursor: top.cursor, stopAt: top.stopAt, deadline: fetchBy, fetchImpl, onPage });
         const maxAt = [top.maxAt, r.maxAt].filter(Boolean).sort().pop() || null;
         if (r.done) { if (maxAt) s.newest = maxAt; delete s.top; } else s.top = { cursor: r.cursor, stopAt: top.stopAt, maxAt };
         o.new_pages = r.pages;
       }
-      if (!s.back_done && Date.now() < deadline) {
+      if (!s.back_done && Date.now() < fetchBy) {
         let oldest = s.oldest || null; let newest = null;
-        const r = await walk(cfg, kind, { cursor: s.back_cursor || null, stopAt: null, deadline, fetchImpl, onPage: async (items) => {
+        const r = await walk(cfg, kind, { cursor: s.back_cursor || null, stopAt: null, deadline: fetchBy, fetchImpl, onPage: async (items) => {
           const inWindow = items.filter((x) => !x.created_datetime || x.created_datetime >= st.cutoff);
           for (const x of inWindow) {
             if (x.created_datetime && (!oldest || x.created_datetime < oldest)) oldest = x.created_datetime;
@@ -307,7 +327,7 @@ async function syncGorgias({ pool, orgId, budgetMs = 600000, maxTickets = 600, f
     `SELECT count(*)::int AS tickets, count(*) FILTER (WHERE status = 'pending')::int AS pending,
             count(*) FILTER (WHERE product_feedback)::int AS feedback, count(card_id)::int AS on_card
        FROM plm_support_tickets WHERE org_id = $1 AND source = $2`, [orgId, SOURCE])).rows[0];
-  const result = { ...out, ...counts, backfill_done: !!(st.msg?.back_done && st.csat?.back_done), history_from: st.msg?.oldest || null, error, ms: now() - started };
+  const result = { ...out, ...counts, backfill_done: !!(st.msg?.back_done && st.csat?.back_done), history_from: st.msg?.oldest || null, api_calls: pace.calls, rate_limited: pace.limited, error, ms: now() - started };
   await pool.query(`UPDATE plm_sync_state SET state = $3, last_result = $4, last_run_at = now(), locked_until = NULL WHERE org_id = $1 AND source = $2`,
     [orgId, SOURCE, JSON.stringify(st), JSON.stringify(result)]);
   return result;
