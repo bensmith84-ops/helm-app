@@ -46,7 +46,8 @@ const PUBLIC = [
   ['GET', '/shopify-callback'],      // OAuth redirect from Shopify
   ['GET', '/gmail-scan'],            // OAuth redirect from Google (code exchange)
   ['POST', '/rd-advisor'],
-  ['POST', '/plm-copilot'],          // own auth, same as /rd-advisor
+  ['POST', '/plm-copilot'],
+  ['POST', '/plm-reviews'],          // own auth, same as /rd-advisor
   ['POST', '/public-form'],
 ];
 

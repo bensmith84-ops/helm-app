@@ -1,0 +1,365 @@
+"use client";
+// PLM → Reviews: what customers say about our products and competitors', turned into
+// product opportunities. Cards per product (ours and competitors'), reviews from
+// Bazaarvoice, CSV exports and AI web research, an AI read-out per card, and a
+// category scan that compares everyone and proposes new products and iterations.
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { supabase } from "../lib/supabase";
+import { useAuth } from "../lib/auth";
+import { callReviews } from "../lib/rdAdvisor";
+import { Icon, Chip, Modal, Seg } from "./work/ui";
+
+export const REVIEW_CATS = [
+  ["laundry_sheets", "Laundry sheets"], ["dish_tabs", "Dish tabs"], ["stain_remover", "Stain remover"],
+  ["toilet", "Toilet tablets"], ["multi_surface", "Multi-surface"], ["scent_booster", "Scent booster"], ["other", "Other"],
+];
+const CAT_LABEL = Object.fromEntries(REVIEW_CATS);
+const ATTR_LABEL = { cleaning: "Cleaning", stain_removal: "Stain removal", dissolving: "Dissolving", residue: "Residue", scent: "Scent", skin_sensitivity: "Skin / sensitivity", fabric_care: "Fabric care", ease_of_use: "Ease of use", packaging: "Packaging", value: "Value", eco: "Eco credentials", consistency: "Consistency", subscription_shipping: "Subscription & shipping" };
+const OPP_TYPE = { new_product: ["New product", "teal"], iterate: ["Iterate ours", "blue"], claim: ["Claim", "purple"], packaging: ["Packaging", "amber"], price: ["Price", "green"], positioning: ["Positioning", "slate"] };
+const ago = (d) => { if (!d) return ""; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 60 ? `${Math.max(1, m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+const scoreCol = (v) => v == null ? "var(--ink4,#9aa)" : v >= 4.2 ? "var(--green)" : v >= 3.4 ? "var(--accent)" : v >= 2.6 ? "var(--amber)" : "var(--coral)";
+const stars = (r) => r == null ? "–" : `${Number(r).toFixed(1)}★`;
+
+const CSS = `
+.rv{flex:1;overflow:auto;padding:16px 24px 40px;display:flex;flex-direction:column;gap:16px;container:rv / inline-size}
+.rv-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rv-cats{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.rv-cat{height:34px;padding:0 12px;border-radius:17px;border:1px solid var(--line);background:var(--surface);font:inherit;font-size:13px;color:var(--ink2);cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.rv-cat.on{background:var(--ink);color:var(--surface);border-color:var(--ink);font-weight:650}
+.rv-cat small{font-size:11px;opacity:.7}
+.rv-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px;min-width:0}
+.rv-h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;margin-bottom:10px;flex-wrap:wrap}
+.rv-h .sp{flex:1}
+.rv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.rv-p{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px;cursor:pointer;min-width:0;text-align:left;font:inherit;color:inherit}
+.rv-p:hover{border-color:var(--line2)}
+.rv-p.ours{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 4%,var(--surface))}
+.rv-p h4{margin:0;font-size:14.5px;font-weight:650;line-height:1.3}
+.rv-p .brand{font-size:11.5px;color:var(--ink3);font-weight:650;letter-spacing:.04em;text-transform:uppercase}
+.rv-meta{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink3)}
+.rv-chips{display:flex;gap:5px;flex-wrap:wrap}
+.rv-opps{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.rv-opp{border:1px solid var(--line);border-radius:12px;padding:13px 14px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.rv-opp h4{margin:0;font-size:14.5px;font-weight:650}
+.rv-opp p{margin:0;font-size:12.8px;color:var(--ink2);line-height:1.45}
+.rv-q{font-size:12.3px;color:var(--ink2);border-left:2px solid var(--line2);padding-left:8px;font-style:italic}
+.rv-mx{overflow-x:auto}
+.rv-mx table{border-collapse:collapse;font-size:12.5px;width:100%}
+.rv-mx th,.rv-mx td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.rv-mx th:first-child,.rv-mx td:first-child{text-align:left;position:sticky;left:0;background:var(--surface)}
+.rv-mx th{font-size:11.5px;color:var(--ink3);font-weight:600;max-width:140px;white-space:normal;vertical-align:bottom}
+.rv-sc{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:24px;border-radius:6px;color:#fff;font-weight:700;font-size:12px}
+.rv-bar2{height:6px;border-radius:3px;background:var(--sunken);overflow:hidden;flex:1}
+.rv-bar2 i{display:block;height:100%;border-radius:3px}
+.rv-rev{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.rv-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@container rv (max-width:760px){.rv{padding:12px 14px 30px}.rv-two{grid-template-columns:minmax(0,1fr)}}
+`;
+
+function useReviewData(orgId) {
+  const [products, setProducts] = useState(null); const [stats, setStats] = useState({}); const [runs, setRuns] = useState([]); const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    if (!orgId) return; let alive = true;
+    (async () => {
+      const [p, st, r] = await Promise.all([
+        supabase.from("plm_review_products").select("*").eq("org_id", orgId).order("is_ours", { ascending: false }).order("name"),
+        supabase.from("plm_review_product_stats").select("*").eq("org_id", orgId),
+        supabase.from("plm_agent_runs").select("id,kind,status,title,input,result,error,created_at,finished_at").eq("org_id", orgId).like("kind", "review_%").order("created_at", { ascending: false }).limit(60),
+      ]);
+      if (!alive) return;
+      setProducts(p.error ? [] : p.data || []); setStats(Object.fromEntries((st.data || []).map((x) => [x.product_id, x]))); setRuns(r.data || []);
+    })();
+    return () => { alive = false; };
+  }, [orgId, tick]);
+  return { products, stats, runs, reload };
+}
+
+export default function ReviewsView({ programs, onOpenProgram, onStartProgram }) {
+  const { orgId, user } = useAuth();
+  const { products, stats, runs, reload } = useReviewData(orgId);
+  const [cat, setCat] = useState("laundry_sheets");
+  const [busy, setBusy] = useState({}); const [err, setErr] = useState(null); const [modal, setModal] = useState(null);
+  const inCat = useMemo(() => (products || []).filter((p) => p.category === cat), [products, cat]);
+  const counts = useMemo(() => Object.fromEntries(REVIEW_CATS.map(([k]) => [k, (products || []).filter((p) => p.category === k).length])), [products]);
+  const opps = runs.find((r) => r.kind === "review_opps" && r.status === "done" && r.input?.category === cat);
+  const run = async (key, body) => {
+    setBusy((b) => ({ ...b, [key]: true })); setErr(null);
+    const r = await callReviews(body);
+    setBusy((b) => ({ ...b, [key]: false }));
+    if (!r.success) setErr(r.error); reload(); return r;
+  };
+  const analyzed = inCat.filter((p) => p.insights).length;
+  useEffect(() => { if (products && !products.some((p) => p.category === cat)) { const first = REVIEW_CATS.find(([k]) => counts[k]); if (first) setCat(first[0]); } }, [products]); // eslint-disable-line
+
+  if (!products) return <div className="rv"><style>{CSS}</style><div style={{ color: "var(--ink3)", fontSize: 13 }}>Loading reviews…</div></div>;
+  return <div className="rv">
+    <style>{CSS}</style>
+    <div className="rv-bar">
+      <div className="rv-cats">{REVIEW_CATS.map(([k, l]) => <button key={k} className={"rv-cat" + (cat === k ? " on" : "")} onClick={() => setCat(k)}>{l}{counts[k] ? <small>{counts[k]}</small> : null}</button>)}</div>
+      <span style={{ flex: 1 }} />
+      <button className="hw-btn" onClick={() => setModal({ kind: "add" })}><Icon name="plus" size={14} />Add product</button>
+      <button className="hw-btn" disabled={busy.suggest} onClick={() => setModal({ kind: "suggest" })}><Icon name="spark" size={14} />Suggest competitors</button>
+      <button className="hw-btn" onClick={() => setModal({ kind: "csv" })}><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Upload CSV</button>
+      <button className="hw-btn primary" disabled={busy.opps || analyzed < 2} title={analyzed < 2 ? "Analyse at least two products first" : ""} onClick={() => run("opps", { action: "opps", category: cat })}><Icon name="target" size={14} />{busy.opps ? "Scanning…" : "Find opportunities"}</button>
+    </div>
+    {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
+
+    {!inCat.length ? <div className="rv-card" style={{ textAlign: "center", padding: "36px 20px" }}>
+      <div style={{ fontSize: 17, fontWeight: 700, marginBottom: 6 }}>No {CAT_LABEL[cat].toLowerCase()} tracked yet</div>
+      <p style={{ margin: "0 auto 14px", maxWidth: 520, fontSize: 13.5, color: "var(--ink2)" }}>Add our product and the competitors that matter. The copilot can suggest the leading products and find their listings for you.</p>
+      <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}><button className="hw-btn primary" onClick={() => setModal({ kind: "suggest" })}><Icon name="spark" size={14} />Suggest products</button><button className="hw-btn" onClick={() => setModal({ kind: "add", ours: true })}>Add one of ours</button></div>
+    </div> : <>
+      <OppsPanel run={opps} busy={busy.opps} products={inCat} programs={programs} orgId={orgId} user={user} onStartProgram={onStartProgram} onOpenProgram={onOpenProgram} analyzed={analyzed} />
+      <div className="rv-card" style={{ padding: 0, background: "transparent", border: "none" }}>
+        <div className="rv-grid">{inCat.map((p) => <ProductCard key={p.id} p={p} st={stats[p.id]} busy={busy} onOpen={() => setModal({ kind: "product", id: p.id })}
+          onResearch={() => run("r" + p.id, { action: "research", product_id: p.id }).then((r) => r.success && run("a" + p.id, { action: "analyze", product_id: p.id }))}
+          onAnalyze={() => run("a" + p.id, { action: "analyze", product_id: p.id })} />)}</div>
+      </div>
+    </>}
+
+    {modal?.kind === "add" && <ProductForm initial={{ category: cat, is_ours: !!modal.ours }} programs={programs} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
+    {modal?.kind === "suggest" && <SuggestModal cat={cat} existing={inCat} onClose={() => setModal(null)} onAdded={() => { setModal(null); reload(); }} />}
+    {modal?.kind === "csv" && <CsvModal products={inCat} cat={cat} onClose={() => setModal(null)} onDone={() => { reload(); }} />}
+    {modal?.kind === "product" && <ProductModal p={(products || []).find((x) => x.id === modal.id)} st={stats[modal.id]} programs={programs} busy={busy} run={run} onClose={() => setModal(null)} onChanged={reload} onOpenProgram={onOpenProgram} />}
+  </div>;
+}
+
+function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
+  const ins = p.insights; const working = busy["r" + p.id] || busy["a" + p.id];
+  const topNeg = (ins?.complaints || [])[0], topPos = (ins?.praise || [])[0];
+  return <div className={"rv-p" + (p.is_ours ? " ours" : "")} role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+      <div style={{ flex: 1, minWidth: 0 }}><div className="brand">{p.brand || "—"}{p.is_ours && <span style={{ marginLeft: 6, color: "var(--accent-ink)" }}>· Ours</span>}</div><h4>{p.name}</h4></div>
+      {p.published_rating != null && <div style={{ textAlign: "right" }}><div style={{ fontWeight: 750, fontSize: 16 }}>{stars(p.published_rating)}</div><div style={{ fontSize: 11, color: "var(--ink3)" }}>{Number(p.published_count || 0).toLocaleString()} on retailers</div></div>}
+    </div>
+    <div className="rv-meta"><span>{st?.n ? `${st.n.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span>{st?.n ? <span>{Math.round((st.low_n / st.n) * 100)}% 1–2★</span> : null}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}</div>
+    {ins?.summary && <div style={{ fontSize: 12.8, color: "var(--ink2)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{ins.summary}</div>}
+    {(topNeg || topPos) && <div className="rv-chips">{topNeg && <Chip t="coral">{topNeg.theme}</Chip>}{topPos && <Chip t="green">{topPos.theme}</Chip>}</div>}
+    <div style={{ display: "flex", gap: 6, marginTop: "auto" }} onClick={(e) => e.stopPropagation()}>
+      {!st?.n || !p.researched_at ? <button className="hw-btn sm" disabled={working} onClick={onResearch}><Icon name="globe" size={13} />{working ? "Working…" : "Research & read"}</button>
+        : <button className="hw-btn sm" disabled={working} onClick={onAnalyze}><Icon name="spark" size={13} />{working ? "Reading…" : p.insights ? "Read again" : "Read reviews"}</button>}
+    </div>
+  </div>;
+}
+
+function OppsPanel({ run, busy, products, programs, orgId, user, onStartProgram, onOpenProgram, analyzed }) {
+  const [sendTo, setSendTo] = useState({}); const [sent, setSent] = useState({});
+  const R = run?.result; const byId = Object.fromEntries(products.map((p) => [p.id, p]));
+  const send = async (o, i) => {
+    const pid = sendTo[i]; if (!pid) return;
+    const { error } = await supabase.from("plm_agent_runs").insert({ org_id: orgId, program_id: pid, kind: "review_insight", title: o.title, status: "done", input: { source: "reviews" }, result: { title: o.title, type: o.type, insight: o.insight, brief: o.brief, evidence: o.evidence || [] }, created_by: user?.id || null, finished_at: new Date().toISOString() });
+    setSent((s) => ({ ...s, [i]: error ? "Couldn't send: " + error.message : "Sent to the program's Copilot" }));
+  };
+  if (!R) return <div className="rv-card"><div className="rv-h">Opportunities</div><div style={{ fontSize: 13, color: "var(--ink3)" }}>{busy ? "Comparing every product's read-out… about a minute." : analyzed < 2 ? `Read the reviews of at least two products here (${analyzed} done), then find opportunities.` : "Ready. Find opportunities compares every product's read-out and proposes new products and iterations."}</div></div>;
+  const cols = (R.products || []).filter((p) => byId[p.id] || true);
+  return <>
+    <div className="rv-card">
+      <div className="rv-h"><Icon name="target" size={16} style={{ color: "var(--accent)" }} />Opportunities<span className="sp" /><span style={{ fontSize: 12, color: "var(--ink3)", fontWeight: 500 }}>From {cols.length} read-outs · {ago(run.finished_at)}{busy ? " · rescanning…" : ""}</span></div>
+      {R.summary && <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--ink2)", lineHeight: 1.5 }}>{R.summary}</p>}
+      <div className="rv-opps">{(R.opportunities || []).map((o, i) => <div key={i} className="rv-opp">
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}><Chip t={(OPP_TYPE[o.type] || ["", "slate"])[1]}>{(OPP_TYPE[o.type] || [o.type])[0]}</Chip>{o.size && <Chip t={o.size === "high" ? "coral" : o.size === "medium" ? "amber" : "slate"}>{o.size} impact</Chip>}</div>
+        <h4>{o.title}</h4><p>{o.insight}</p>
+        {(o.evidence || []).slice(0, 2).map((e, k) => <div key={k} className="rv-q">{e.quote ? `"${e.quote}"` : ""} <span style={{ fontStyle: "normal", color: "var(--ink3)" }}>— {e.product}</span></div>)}
+        {o.brief && <details><summary style={{ fontSize: 12.5, fontWeight: 650, cursor: "pointer" }}>Brief</summary><p style={{ marginTop: 6 }}>{o.brief}</p></details>}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4, alignItems: "center" }}>
+          <button className="hw-btn primary sm" onClick={() => onStartProgram(`${o.title}. ${o.brief || o.insight}`)}><Icon name="spark" size={13} />Start a program</button>
+          <select className="hw-input" style={{ height: 30, fontSize: 12, width: "auto", maxWidth: 180 }} value={sendTo[i] || ""} onChange={(e) => setSendTo((s) => ({ ...s, [i]: e.target.value }))} aria-label="Send to program"><option value="">Send to a program…</option>{(programs || []).filter((p) => p.current_stage !== "launched").map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          {sendTo[i] && <button className="hw-btn sm" onClick={() => send(o, i)}>Send</button>}
+          {sent[i] && <span style={{ fontSize: 12, color: /Couldn't/.test(sent[i]) ? "var(--coral)" : "var(--green)" }}>{sent[i]}</span>}
+        </div>
+      </div>)}</div>
+    </div>
+    {(R.matrix || []).length > 0 && <div className="rv-card">
+      <div className="rv-h">Who wins on what<span className="sp" /><span style={{ fontSize: 12, color: "var(--ink3)", fontWeight: 500 }}>1–5, from review language</span></div>
+      <div className="rv-mx"><table>
+        <thead><tr><th>Attribute</th>{cols.map((p) => <th key={p.id} style={p.is_ours ? { color: "var(--accent-ink)" } : null}>{p.brand ? `${p.brand} ` : ""}{p.name}{p.is_ours ? " (ours)" : ""}</th>)}<th style={{ textAlign: "left" }}>Note</th></tr></thead>
+        <tbody>{R.matrix.map((m) => <tr key={m.attribute}><td style={{ fontWeight: 600 }}>{ATTR_LABEL[m.attribute] || m.attribute}</td>
+          {cols.map((p) => { const v = m.scores?.[p.id]; return <td key={p.id}>{v == null ? <span style={{ color: "var(--ink4,#9aa)" }}>–</span> : <span className="rv-sc" style={{ background: scoreCol(v) }}>{Number(v).toFixed(1)}</span>}</td>; })}
+          <td style={{ textAlign: "left", whiteSpace: "normal", minWidth: 220, color: "var(--ink2)" }}>{m.note}</td></tr>)}</tbody>
+      </table></div>
+    </div>}
+  </>;
+}
+
+function ProductForm({ initial, programs, onClose, onSaved }) {
+  const { orgId, user } = useAuth();
+  const [f, setF] = useState(() => { const x = { is_ours: false, category: "laundry_sheets", urls: (initial?.listings || []).map((l) => l.url).join("\n"), ...initial }; for (const k of ["name", "brand", "asin", "bv_product_id", "price_note", "program_id"]) x[k] = x[k] ?? ""; return x; });
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
+  const save = async () => {
+    setBusy(true); setErr(null);
+    const urls = String(f.urls || "").split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
+    const prev = initial?.listings || [];
+    const listings = urls.map((u) => prev.find((l) => l.url === u) || { retailer: host(u), url: u });
+    const row = { name: f.name.trim(), brand: f.brand.trim() || null, is_ours: !!f.is_ours, category: f.category, asin: f.asin.trim() || null, bv_product_id: f.bv_product_id.trim() || null, program_id: f.program_id || null, price_note: f.price_note || null, listings, updated_at: new Date().toISOString() };
+    const q = initial?.id ? supabase.from("plm_review_products").update(row).eq("id", initial.id) : supabase.from("plm_review_products").insert({ ...row, org_id: orgId, created_by: user?.id || null });
+    const { error } = await q; setBusy(false);
+    if (error) setErr(error.message); else onSaved();
+  };
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
+  const body = <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+    <label className="hw-field"><span>Product name</span><input className="hw-input" value={f.name} onChange={set("name")} placeholder="e.g. Platinum Plus ActionPacs" /></label>
+    <label className="hw-field"><span>Brand</span><input className="hw-input" value={f.brand} onChange={set("brand")} placeholder="e.g. Cascade" /></label>
+    <label className="hw-field"><span>Category</span><select className="hw-input" value={f.category} onChange={set("category")}>{REVIEW_CATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+    <label className="hw-field"><span>Linked program</span><select className="hw-input" value={f.program_id} onChange={set("program_id")}><option value="">None</option>{(programs || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+    <label className="hw-field"><span>Amazon ASIN</span><input className="hw-input" value={f.asin} onChange={set("asin")} /></label>
+    <label className="hw-field"><span>Bazaarvoice product ID (ours)</span><input className="hw-input" value={f.bv_product_id} onChange={set("bv_product_id")} /></label>
+    <label className="hw-field" style={{ gridColumn: "1/-1" }}><span>Listing pages (one URL per line: Amazon, Walmart, Target, brand site)</span><textarea className="hw-input" rows={3} value={f.urls} onChange={set("urls")} style={{ height: "auto", padding: 8 }} /></label>
+    <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={!!f.is_ours} onChange={set("is_ours")} />This is an Earth Breeze product</label>
+    {err && <div style={{ color: "var(--coral)", fontSize: 12.5, gridColumn: "1/-1" }}>{err}</div>}
+  </div>;
+  if (initial?.id) return <div>{body}<div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}><button className="hw-btn primary" disabled={busy || !f.name.trim()} onClick={save}>Save changes</button></div></div>;
+  return <Modal title="Add a product to track" onClose={onClose} width={680} footer={<button className="hw-btn primary" disabled={busy || !f.name.trim()} onClick={save}>{busy ? "Saving…" : "Add product"}</button>}>{body}</Modal>;
+}
+
+function SuggestModal({ cat, existing, onClose, onAdded }) {
+  const { orgId, user } = useAuth();
+  const [res, setRes] = useState(null); const [err, setErr] = useState(null); const [sel, setSel] = useState(new Set()); const [busy, setBusy] = useState(false); const [, setT] = useState(0);
+  useEffect(() => { let alive = true; (async () => { const r = await callReviews({ action: "suggest", category: cat, exclude: existing.map((p) => `${p.brand || ""} ${p.name}`.trim()) }); if (!alive) return; if (!r.success) setErr(r.error); else { const list = r.run?.result?.products || []; setRes(list); setSel(new Set(list.map((_, i) => i))); } })(); return () => { alive = false; }; }, []); // eslint-disable-line
+  useEffect(() => { if (res || err) return; const t = setInterval(() => setT((x) => x + 1), 1000); return () => clearInterval(t); }, [res, err]);
+  const add = async () => {
+    setBusy(true);
+    const rows = res.filter((_, i) => sel.has(i)).map((p) => ({ org_id: orgId, created_by: user?.id || null, name: p.name, brand: p.brand || null, category: cat, is_ours: /earth ?breeze/i.test(p.brand || ""), listings: [{ retailer: p.retailer || host(p.url), url: p.url, rating: p.rating ?? null, review_count: p.review_count ?? null, price: p.price || null }], published_rating: p.rating ?? null, published_count: p.review_count ?? null, price_note: p.price || null }));
+    const { error } = await supabase.from("plm_review_products").insert(rows); setBusy(false);
+    if (error) setErr(error.message); else onAdded();
+  };
+  return <Modal title={`Suggest ${CAT_LABEL[cat].toLowerCase()} to track`} onClose={onClose} width={720} footer={res && <><span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{sel.size} selected</span><button className="hw-btn primary" disabled={busy || !sel.size} onClick={add}>Add {sel.size} products</button></>}>
+    {err ? <div style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div> : !res ? <div style={{ fontSize: 13, color: "var(--ink3)", padding: "20px 0" }}>Searching retailers for the leading and challenger products… this takes a minute or two.<div className="cp-bar" style={{ marginTop: 12, height: 5, borderRadius: 3, background: "var(--sunken)", overflow: "hidden" }}><i style={{ display: "block", height: "100%", width: "40%", background: "var(--accent)", animation: "cpslide 1.6s ease-in-out infinite" }} /></div><style>{"@keyframes cpslide{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}"}</style></div>
+      : !res.length ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Nothing verified came back. Try again or add products by hand.</div>
+      : <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>{res.map((p, i) => <label key={i} style={{ display: "flex", gap: 10, alignItems: "flex-start", border: "1px solid var(--line)", borderRadius: 10, padding: 10, cursor: "pointer" }}>
+        <input type="checkbox" checked={sel.has(i)} onChange={() => setSel((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })} style={{ width: 18, height: 18, marginTop: 2 }} />
+        <span style={{ flex: 1, minWidth: 0 }}><b>{p.brand} {p.name}</b><div style={{ fontSize: 12, color: "var(--ink3)" }}>{[p.rating != null ? stars(p.rating) : null, p.review_count ? `${Number(p.review_count).toLocaleString()} reviews` : null, p.price].filter(Boolean).join(" · ")} · <a href={p.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} style={{ color: "var(--accent-ink)" }}>{host(p.url)}</a></div>{p.why && <div style={{ fontSize: 12.5, color: "var(--ink2)", marginTop: 3 }}>{p.why}</div>}</span>
+      </label>)}</div>}
+  </Modal>;
+}
+
+// ───────── CSV import ─────────
+function parseCsv(text) {
+  const rows = []; let row = []; let f = ""; let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === "," || c === "\t") { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); f = ""; if (row.some((x) => x !== "")) rows.push(row); row = []; }
+    else f += c;
+  }
+  row.push(f); if (row.some((x) => x !== "")) rows.push(row);
+  return rows;
+}
+const GUESS = { rating: /^(rating|stars?|overall|score|review rating)$/i, title: /title|headline|summary/i, body: /^(review|review text|text|body|content|comment|review body|reviewtext)$/i, date: /date|submitted|submission|created|time/i, product: /product ?(id|name)?|asin|sku|item/i, id: /^(review ?id|id)$/i };
+function CsvModal({ products, cat, fixedProduct, onClose, onDone }) {
+  const { orgId } = useAuth();
+  const [rows, setRows] = useState(null); const [map, setMap] = useState({}); const [source, setSource] = useState("bazaarvoice"); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null); const [err, setErr] = useState(null);
+  const load = async (file) => {
+    setErr(null); setMsg(null);
+    const text = await file.text(); const r = parseCsv(text);
+    if (r.length < 2) { setErr("That file has no rows."); return; }
+    const head = r[0]; const m = {};
+    for (const [k, re] of Object.entries(GUESS)) { const i = head.findIndex((h) => re.test(String(h).trim())); if (i >= 0 && !Object.values(m).includes(i)) m[k] = i; }
+    if (m.body == null) { const i = head.findIndex((h) => /review|text|comment/i.test(h) && !Object.values(m).includes(head.indexOf(h))); if (i >= 0) m.body = i; }
+    setRows(r); setMap(m);
+    if (/amazon|asin/i.test(head.join(" "))) setSource("amazon");
+  };
+  const head = rows?.[0] || []; const data = rows ? rows.slice(1) : [];
+  const match = (v) => { const s = String(v || "").trim().toLowerCase(); if (!s) return null; return products.find((p) => [p.bv_product_id, p.asin, p.name, `${p.brand || ""} ${p.name}`].filter(Boolean).some((x) => String(x).trim().toLowerCase() === s)) || null; };
+  const target = (r) => fixedProduct || (map.product != null ? match(r[map.product]) : null);
+  const ready = data.filter((r) => map.body != null && (r[map.body] || "").trim() && target(r));
+  const unmatched = fixedProduct ? 0 : data.length - ready.length;
+  const toDate = (v) => { const d = new Date(v); return isNaN(d) ? null : d.toISOString().slice(0, 10); };
+  const go = async () => {
+    setBusy(true); setErr(null);
+    const recs = ready.map((r) => { const p = target(r); const body = String(r[map.body]).trim(); const date = map.date != null ? toDate(r[map.date]) : null;
+      return { org_id: orgId, product_id: p.id, source, external_id: map.id != null && r[map.id] ? String(r[map.id]).trim() : "csv-" + hashStr(body + "|" + (date || "") + "|" + (map.rating != null ? r[map.rating] : "")), rating: map.rating != null ? (parseFloat(r[map.rating]) || null) : null, title: map.title != null ? String(r[map.title] || "").slice(0, 300) || null : null, body: body.slice(0, 5000), reviewed_at: date, url: null, verified: null }; });
+    let saved = 0;
+    for (let i = 0; i < recs.length; i += 500) {
+      const { data: d, error } = await supabase.from("plm_reviews").upsert(recs.slice(i, i + 500), { onConflict: "product_id,source,external_id", ignoreDuplicates: true }).select("id");
+      if (error) { setErr(error.message); break; } saved += (d || []).length;
+    }
+    setBusy(false); setMsg(`${saved.toLocaleString()} new reviews imported${recs.length - saved ? `, ${(recs.length - saved).toLocaleString()} already in Helm` : ""}.`); onDone();
+  };
+  const sel = (k, label) => <label className="hw-field"><span>{label}</span><select className="hw-input" value={map[k] ?? ""} onChange={(e) => setMap({ ...map, [k]: e.target.value === "" ? undefined : +e.target.value })}><option value="">—</option>{head.map((h, i) => <option key={i} value={i}>{h}</option>)}</select></label>;
+  return <Modal title={fixedProduct ? `Upload reviews for ${fixedProduct.name}` : `Upload reviews · ${CAT_LABEL[cat]}`} onClose={onClose} width={720} footer={rows && !msg ? <><span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{ready.length.toLocaleString()} ready{unmatched ? ` · ${unmatched.toLocaleString()} rows don't match a product card` : ""}</span><button className="hw-btn primary" disabled={busy || !ready.length} onClick={go}>{busy ? "Importing…" : `Import ${ready.length.toLocaleString()} reviews`}</button></> : msg ? <button className="hw-btn primary" onClick={onClose}>Done</button> : null}>
+    {!rows ? <div>
+      <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--ink2)" }}>Any review export works: Bazaarvoice, Amazon, Walmart or Target, or a survey. Columns are matched automatically and you can change them. {fixedProduct ? "Every row goes to this product." : "Rows are matched to product cards by the product ID, ASIN or name column."}</p>
+      <input type="file" accept=".csv,.tsv,text/csv" onChange={(e) => e.target.files[0] && load(e.target.files[0])} />
+      {err && <div style={{ color: "var(--coral)", fontSize: 12.5, marginTop: 8 }}>{err}</div>}
+    </div> : msg ? <div style={{ fontSize: 14, color: "var(--green)" }}>{msg} Read the reviews on each card to update its read-out.</div> : <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 8 }}>
+        {sel("body", "Review text")}{sel("rating", "Rating")}{sel("title", "Title")}{sel("date", "Date")}{sel("id", "Review ID")}{!fixedProduct && sel("product", "Product (ID, ASIN or name)")}
+        <label className="hw-field"><span>Source</span><select className="hw-input" value={source} onChange={(e) => setSource(e.target.value)}>{["bazaarvoice", "amazon", "walmart", "target", "survey", "cx", "csv"].map((s) => <option key={s}>{s}</option>)}</select></label>
+      </div>
+      <div style={{ fontSize: 12, color: "var(--ink3)" }}>{data.length.toLocaleString()} rows in the file. First rows:</div>
+      <div style={{ maxHeight: 200, overflow: "auto", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }}>{data.slice(0, 5).map((r, i) => <div key={i} style={{ padding: "6px 8px", borderTop: i ? "1px solid var(--line)" : "none" }}><b>{map.rating != null ? `${r[map.rating]}★ ` : ""}{map.title != null ? r[map.title] : ""}</b> {map.body != null ? String(r[map.body]).slice(0, 180) : <i>Pick the review text column</i>}{!fixedProduct && <span style={{ color: target(r) ? "var(--green)" : "var(--coral)" }}> · {target(r)?.name || "no matching card"}</span>}</div>)}</div>
+      {err && <div style={{ color: "var(--coral)", fontSize: 12.5 }}>{err}</div>}
+    </div>}
+  </Modal>;
+}
+function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + s.length.toString(36); }
+
+// ───────── one product ─────────
+function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenProgram }) {
+  const [sure, setSure] = useState(false);
+  const [tab, setTab] = useState("readout"); const [revs, setRevs] = useState(null); const [f, setF] = useState({ stars: "all", source: "all", q: "" }); const [csv, setCsv] = useState(false); const [bvMsg, setBvMsg] = useState(null);
+  useEffect(() => { if (!p || tab !== "reviews") return; supabase.from("plm_reviews").select("id,rating,title,body,source,reviewed_at,url").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(1000).then((r) => setRevs(r.data || [])); }, [p?.id, tab, st?.n]); // eslint-disable-line
+  if (!p) return null;
+  const ins = p.insights; const working = busy["r" + p.id] || busy["a" + p.id];
+  const prog = (programs || []).find((x) => x.id === p.program_id);
+  const shown = (revs || []).filter((r) => (f.stars === "all" || (f.stars === "low" ? r.rating <= 2 : f.stars === "mid" ? r.rating === 3 : r.rating >= 4)) && (f.source === "all" || r.source === f.source) && (!f.q || `${r.title || ""} ${r.body || ""}`.toLowerCase().includes(f.q.toLowerCase())));
+  const del = async () => { if (!sure) { setSure(true); return; } await supabase.from("plm_review_products").delete().eq("id", p.id); onChanged(); onClose(); };
+  const bv = async () => { setBvMsg("Syncing…"); const r = await run("b" + p.id, { action: "bv_sync", product_id: p.id }); setBvMsg(r.success ? `${r.fetched.toLocaleString()} reviews from Bazaarvoice, ${r.saved.toLocaleString()} new.` : r.error); };
+  return <Modal title={`${p.brand ? p.brand + " " : ""}${p.name}`} onClose={onClose} width={900} footer={<>
+    <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{st?.n ? `${st.n.toLocaleString()} reviews in Helm · avg ${stars(st.avg_rating)}` : "No reviews in Helm yet"}{p.published_rating != null ? ` · ${stars(p.published_rating)} from ${Number(p.published_count || 0).toLocaleString()} on retailers` : ""}</span>
+    <button className="hw-btn" disabled={working} onClick={() => run("r" + p.id, { action: "research", product_id: p.id })}><Icon name="globe" size={14} />{busy["r" + p.id] ? "Researching…" : "Research the web"}</button>
+    <button className="hw-btn primary" disabled={working || !st?.n} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
+  </>}>
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+      <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `Reviews${st?.n ? ` (${st.n})` : ""}`], ["settings", "Details"]]} onChange={setTab} />
+      {p.is_ours && <Chip t="teal">Ours</Chip>}{prog && <button className="hw-btn ghost sm" onClick={() => onOpenProgram(prog)}>Program: {prog.name}</button>}
+      <span style={{ flex: 1 }} />
+      {(p.listings || []).slice(0, 4).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--accent-ink)" }}>{l.retailer || host(l.url)}{l.rating ? ` ${stars(l.rating)}` : ""}</a>)}
+    </div>
+    {tab === "readout" && (!ins ? <div style={{ fontSize: 13.5, color: "var(--ink2)", padding: "10px 0" }}>{st?.n ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}>{ins.summary}</p>
+      <div style={{ fontSize: 11.5, color: "var(--ink3)" }}>Read {ago(p.analyzed_at)} from {ins.based_on || "?"} of {ins.stored || "?"} reviews. Shares are estimates.</div>
+      <div className="rv-two">
+        <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Complaints</div>{(ins.complaints || []).map((c, i) => <Theme key={i} c={c} col="var(--coral)" />)}</div>
+        <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Praise</div>{(ins.praise || []).map((c, i) => <Theme key={i} c={c} col="var(--green)" />)}</div>
+      </div>
+      <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Scorecard</div>
+        {(ins.attributes || []).slice().sort((a, b) => (b.mention_share || 0) - (a.mention_share || 0)).map((a) => <div key={a.key} style={{ display: "grid", gridTemplateColumns: "140px 44px minmax(0,1fr)", gap: 10, alignItems: "center", padding: "5px 0", fontSize: 12.8 }}>
+          <span style={{ fontWeight: 600 }}>{ATTR_LABEL[a.key] || a.key}</span><span className="rv-sc" style={{ background: scoreCol(a.score) }}>{Number(a.score).toFixed(1)}</span><span style={{ color: "var(--ink2)", minWidth: 0 }}>{a.mention_share != null ? `${Math.round(a.mention_share)}% mention · ` : ""}{a.evidence}</span></div>)}
+      </div>
+      <div className="rv-two">
+        {(ins.unmet_needs || []).length > 0 && <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Unmet needs</div><ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 4 }}>{ins.unmet_needs.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
+        {(ins.product_ideas || []).length > 0 && <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Product ideas</div>{ins.product_ideas.map((x, i) => <div key={i} style={{ fontSize: 13, marginBottom: 8 }}><b>{x.idea}</b>{x.evidence && <div style={{ color: "var(--ink3)", fontSize: 12.3 }}>{x.evidence}</div>}</div>)}</div>}
+      </div>
+      {(ins.language || []).length > 0 && <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Customer language (for claims and copy)</div><div className="rv-chips">{ins.language.map((x, i) => <Chip key={i} t="slate">"{x}"</Chip>)}</div></div>}
+    </div>)}
+    {tab === "reviews" && <div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+        <Seg value={f.stars} options={[["all", "All"], ["low", "1–2★"], ["mid", "3★"], ["high", "4–5★"]]} onChange={(v) => setF({ ...f, stars: v })} />
+        <select className="hw-input" style={{ width: "auto", height: 32 }} value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} aria-label="Source"><option value="all">All sources</option>{[...new Set((revs || []).map((r) => r.source))].map((s) => <option key={s}>{s}</option>)}</select>
+        <input className="hw-input" style={{ flex: "1 1 180px", height: 32 }} placeholder="Search reviews" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+        <button className="hw-btn sm" onClick={() => setCsv(true)}>Upload CSV</button>
+      </div>
+      {!revs ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Loading…</div> : !shown.length ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>No reviews match.</div> : <div style={{ maxHeight: 460, overflow: "auto" }}>{shown.slice(0, 200).map((r) => <div key={r.id} className="rv-rev">
+        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--ink3)" }}><b style={{ color: scoreCol(r.rating) }}>{r.rating != null ? `${r.rating}★` : "–"}</b><span>{r.source}</span>{r.reviewed_at && <span>{r.reviewed_at}</span>}{r.url && <a href={r.url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{host(r.url)}</a>}</div>
+        {r.title && <div style={{ fontWeight: 650, marginTop: 2 }}>{r.title}</div>}<div style={{ color: "var(--ink2)", marginTop: 2, lineHeight: 1.45 }}>{r.body}</div>
+      </div>)}{shown.length > 200 && <div style={{ fontSize: 12, color: "var(--ink3)", padding: 8 }}>Showing 200 of {shown.length}. Narrow the filter to see more.</div>}</div>}
+    </div>}
+    {tab === "settings" && <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <ProductForm initial={{ ...p, urls: (p.listings || []).map((l) => l.url).join("\n") }} programs={programs} onSaved={onChanged} />
+      {p.is_ours && <div className="rv-card" style={{ padding: 12 }}><b>Bazaarvoice</b><div style={{ fontSize: 12.5, color: "var(--ink3)", margin: "4px 0 8px" }}>Pulls every review for this product's Bazaarvoice ID. Needs the Conversations API passkey in Secret Manager.</div><button className="hw-btn sm" disabled={!p.bv_product_id || busy["b" + p.id]} onClick={bv}>Sync from Bazaarvoice</button>{bvMsg && <span style={{ fontSize: 12.5, marginLeft: 8 }}>{bvMsg}</span>}</div>}
+      <div><button className="hw-btn sm" onClick={() => setCsv(true)}>Upload a CSV of reviews</button> <button className="hw-btn ghost sm" style={{ color: "var(--coral)" }} onClick={del}>{sure ? "Click again to remove it and its reviews" : "Remove this product"}</button></div>
+    </div>}
+    {csv && <CsvModal products={[p]} cat={p.category} fixedProduct={p} onClose={() => setCsv(false)} onDone={onChanged} />}
+  </Modal>;
+}
+function Theme({ c, col }) {
+  return <div style={{ marginBottom: 10 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}><b style={{ flex: "0 1 auto" }}>{c.theme}</b>{c.share != null && <><div className="rv-bar2"><i style={{ width: `${Math.min(100, c.share)}%`, background: col }} /></div><span style={{ fontSize: 11.5, color: "var(--ink3)", width: 34, textAlign: "right" }}>{Math.round(c.share)}%</span></>}</div>
+    {(c.quotes || []).slice(0, 2).map((q, i) => <div key={i} className="rv-q" style={{ marginTop: 4 }}>"{q}"</div>)}
+  </div>;
+}

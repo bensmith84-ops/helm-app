@@ -252,3 +252,34 @@ test('copilot: a failed run is marked failed', async () => {
   assert.equal(out.success, false);
   assert.equal(tables.plm_agent_runs[0].status, 'failed');
 });
+
+async function callReviews(body, scriptedResponses, seed) {
+  process.env.ANTHROPIC_API_KEY = 'test';
+  const routes = {}; const app = { post: (p, h) => (routes[p] = h), all: () => {} };
+  const t = TABLES(); t.org_memberships = [{ user_id: 'u1', org_id: 'o1', is_active: true, role: 'admin' }];
+  Object.assign(t, seed || {});
+  const client = scripted(scriptedResponses);
+  require('../src/routes/plm-reviews')(app, { pool: {}, verifyFirebase: async () => { throw new Error('not firebase'); }, anthropicFactory: () => client, fetchImpl: fakeFetch(t) });
+  let out; const res = { status: () => res, json: (x) => (out = x) };
+  await routes['/plm-reviews']({ headers: { authorization: 'Bearer tok' }, body }, res);
+  return { out, client, tables: t };
+}
+
+test('reviews: suggest keeps only products with a verified page', async () => {
+  const { out } = await callReviews({ action: 'suggest', category: 'dish_tabs' }, [
+    { stop_reason: 'tool_use', content: [
+      { type: 'web_search_tool_result', tool_use_id: 's1', content: [{ type: 'web_search_result', url: 'https://shop.example/cascade' }] },
+      { type: 'tool_use', id: 'x', name: 'submit_result', input: { products: [{ name: 'Platinum', brand: 'Cascade', url: 'https://shop.example/cascade' }, { name: 'Made up', brand: 'Ghost', url: 'https://ghost.example/x' }] } }] },
+  ]);
+  assert.equal(out.success, true);
+  assert.deepEqual(out.run.result.products.map((p) => p.brand), ['Cascade']);
+});
+
+test('reviews: sampling keeps low ratings first and stays within budget', () => {
+  const { sampleReviews, srcFromUrl } = require('../src/routes/plm-reviews')._internal;
+  const rows = [...Array(400)].map((_, i) => ({ rating: i % 5 + 1, body: 'x'.repeat(100), source: 'csv' }));
+  const lines = sampleReviews(rows);
+  assert.ok(lines.length <= 300);
+  assert.ok(lines.slice(0, 50).every((l) => /\[[123]★/.test(l)));
+  assert.equal(srcFromUrl('https://www.amazon.com/dp/B0'), 'amazon');
+});

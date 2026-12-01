@@ -1,0 +1,164 @@
+// POST /plm-reviews - review intelligence for the PLM.
+//
+// Actions (each run saved in plm_agent_runs, as the user):
+//   suggest   { category, exclude? }       -> products worth tracking, each with a verified listing
+//   research  { product_id }               -> listings, ratings and verbatim excerpts from the web; excerpts saved as reviews (source 'web')
+//   analyze   { product_id }               -> AI read-out of the stored reviews, saved on the card
+//   opps      { category }                 -> category matrix and opportunities from every card's read-out
+//   bv_sync   { product_id }               -> pull the product's reviews from Bazaarvoice (needs BAZAARVOICE_PASSKEY)
+const crypto = require('crypto');
+const { runAdvisor, resolveUserDb, makeClient, verifiedLink } = require('../lib/advisor/engine');
+
+const arr = (items) => ({ type: 'array', items });
+const s = { type: 'string' }; const n = { type: 'number' };
+const ATTRS = ['cleaning', 'stain_removal', 'dissolving', 'residue', 'scent', 'skin_sensitivity', 'fabric_care', 'ease_of_use', 'packaging', 'value', 'eco', 'consistency', 'subscription_shipping'];
+const CATEGORY = { laundry_sheets: 'laundry detergent sheets', dish_tabs: 'dishwasher detergent tablets/pods', stain_remover: 'laundry stain remover sprays and pre-treaters', toilet: 'toilet bowl cleaner tablets', multi_surface: 'multi-surface cleaners (concentrates and sprays)', scent_booster: 'laundry scent boosters', other: 'household cleaning products' };
+
+const theme = { type: 'object', properties: { theme: s, share: n, quotes: arr(s) }, required: ['theme'] };
+const SCHEMAS = {
+  suggest: { type: 'object', properties: { products: arr({ type: 'object', properties: { name: s, brand: s, retailer: s, url: s, rating: n, review_count: n, price: s, why: s }, required: ['name', 'brand', 'url'] }) }, required: ['products'] },
+  research: { type: 'object', properties: {
+    listings: arr({ type: 'object', properties: { retailer: s, url: s, rating: n, review_count: n, price: s }, required: ['retailer', 'url'] }),
+    excerpts: arr({ type: 'object', properties: { quote: s, rating: n, url: s, source: s, date: s }, required: ['quote', 'url'] }),
+    themes: arr(theme), notes: s,
+  }, required: ['excerpts'] },
+  analyze: { type: 'object', properties: {
+    summary: s,
+    attributes: arr({ type: 'object', properties: { key: { type: 'string', enum: ATTRS }, score: n, mention_share: n, evidence: s }, required: ['key', 'score'] }),
+    complaints: arr(theme), praise: arr(theme), unmet_needs: arr(s), language: arr(s),
+    product_ideas: arr({ type: 'object', properties: { idea: s, evidence: s, type: s }, required: ['idea'] }),
+  }, required: ['summary', 'attributes', 'complaints', 'praise'] },
+  opps: { type: 'object', properties: {
+    summary: s,
+    matrix: arr({ type: 'object', properties: { attribute: { type: 'string', enum: ATTRS }, scores: { type: 'object', additionalProperties: { type: ['number', 'null'] } }, note: s }, required: ['attribute', 'scores'] }),
+    opportunities: arr({ type: 'object', properties: {
+      title: s, type: { type: 'string', enum: ['new_product', 'iterate', 'claim', 'packaging', 'price', 'positioning'] }, insight: s,
+      evidence: arr({ type: 'object', properties: { product: s, quote: s }, required: ['product'] }),
+      size: { type: 'string', enum: ['high', 'medium', 'low'] }, size_reason: s, target_product_ids: arr(s), brief: s,
+    }, required: ['title', 'type', 'insight', 'brief'] }),
+  }, required: ['summary', 'opportunities'] },
+};
+
+const hash = (...parts) => crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 20);
+const srcFromUrl = (u) => { const h = (() => { try { return new URL(u).hostname; } catch { return ''; } })(); return /amazon\./.test(h) ? 'amazon' : /walmart\./.test(h) ? 'walmart' : /target\./.test(h) ? 'target' : 'web'; };
+const clip = (t, k) => (t && t.length > k ? t.slice(0, k) + '…' : t || '');
+
+// Pick up to ~300 reviews for the read-out, keeping every low rating first.
+function sampleReviews(rows) {
+  const low = rows.filter((r) => r.rating != null && r.rating <= 3);
+  const rest = rows.filter((r) => !(r.rating != null && r.rating <= 3));
+  const out = [...low.slice(0, 180), ...rest.slice(0, 300 - Math.min(low.length, 180))];
+  let budget = 70000; const lines = [];
+  for (const r of out) {
+    const line = `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
+    if ((budget -= line.length) < 0) break;
+    lines.push(line);
+  }
+  return lines;
+}
+
+async function bazaarvoiceReviews(product, fetchImpl) {
+  const key = (process.env.BAZAARVOICE_PASSKEY || '').trim();
+  if (!key) { const e = new Error("Bazaarvoice isn't connected yet. Add the Conversations API passkey to Secret Manager as bazaarvoice-passkey."); e.status = 400; throw e; }
+  if (!product.bv_product_id) { const e = new Error('Set this card\'s Bazaarvoice product ID first.'); e.status = 400; throw e; }
+  const host = (process.env.BAZAARVOICE_HOST || 'https://api.bazaarvoice.com').replace(/\/$/, '');
+  const out = [];
+  for (let offset = 0; offset < 5000; offset += 100) {
+    const u = `${host}/data/reviews.json?apiversion=5.4&passkey=${encodeURIComponent(key)}&Filter=ProductId:${encodeURIComponent(product.bv_product_id)}&Sort=SubmissionTime:desc&Limit=100&Offset=${offset}`;
+    const r = await fetchImpl(u); const j = await r.json();
+    if (j.HasErrors) throw new Error('Bazaarvoice: ' + (j.Errors || []).map((x) => x.Message).join('; '));
+    const res = j.Results || [];
+    out.push(...res.map((x) => ({ source: 'bazaarvoice', external_id: String(x.Id), rating: x.Rating ?? null, title: x.Title || null, body: x.ReviewText || null, reviewed_at: (x.SubmissionTime || '').slice(0, 10) || null, verified: x.Badges?.verifiedPurchaser ? true : null, url: null })));
+    if (res.length < 100 || out.length >= (j.TotalResults || 0)) break;
+  }
+  return out;
+}
+
+module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, fetchImpl = fetch } = {}) {
+  const verifyFb = verifyFirebase || ((t) => require('firebase-admin').auth().verifyIdToken(t));
+
+  app.post('/plm-reviews', async (req, res) => {
+    let who = null; let runId = null;
+    try {
+      who = await resolveUserDb(req, { pool, verifyFirebase: verifyFb, fetchImpl });
+      if (who.error) return res.status(who.error[0]).json({ success: false, error: who.error[1] });
+      const body = req.body || {}; const action = body.action;
+      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
+      if (action !== 'bv_sync' && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
+      const db = who.db;
+      let product = null;
+      if (['research', 'analyze', 'bv_sync'].includes(action)) {
+        if (!body.product_id) return res.status(400).json({ success: false, error: 'product_id required' });
+        product = (await db.get(`/plm_review_products?id=eq.${encodeURIComponent(body.product_id)}&select=*`))?.[0];
+        if (!product) return res.status(404).json({ success: false, error: 'Product card not found' });
+      }
+      const category = product?.category || body.category || 'other';
+
+      // Bazaarvoice: no AI, just a sync.
+      if (action === 'bv_sync') {
+        const rows = await bazaarvoiceReviews(product, fetchImpl);
+        let saved = 0;
+        for (let i = 0; i < rows.length; i += 500) {
+          const chunk = rows.slice(i, i + 500).map((r) => ({ ...r, org_id: who.orgId, product_id: product.id }));
+          const d = await db.upsertMany('plm_reviews', chunk, 'product_id,source,external_id');
+          saved += Array.isArray(d) ? d.length : 0;
+        }
+        return res.json({ success: true, fetched: rows.length, saved });
+      }
+
+      const client = makeClient(anthropicFactory);
+      const titles = { suggest: 'Suggest products to track', research: 'Research reviews', analyze: 'Analyse reviews', opps: 'Find opportunities' };
+      const row = await db.insert('plm_agent_runs', { org_id: who.orgId, program_id: product?.program_id || null, kind: `review_${action}`, title: `${titles[action]}${product ? ': ' + product.name : ` · ${CATEGORY[category] || category}`}`, status: 'running', input: { product_id: product?.id || null, category }, created_by: who.userId });
+      runId = row?.id;
+      const base = { client, db, userId: who.userId, orgId: who.orgId, allowWrites: false };
+      let run; let result;
+
+      if (action === 'suggest') {
+        const exclude = (body.exclude || []).slice(0, 40).join('; ');
+        run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_suggest', question: `Category: ${CATEGORY[category] || category}.${exclude ? `\nAlready tracked: ${exclude}` : ''}`, resultSchema: SCHEMAS.suggest, maxSearch: 10, maxFetch: 8 });
+        result = { products: (run.result?.products || []).map((p) => ({ ...p, url: verifiedLink(p.url, run) })).filter((p) => p.url) };
+      } else if (action === 'research') {
+        const known = (product.listings || []).map((l) => l.url).filter(Boolean);
+        run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_research', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name} (${CATEGORY[category] || category}).${product.asin ? ` Amazon ASIN ${product.asin}.` : ''}${known.length ? `\nKnown listing pages:\n${known.map((u) => '- ' + u).join('\n')}` : ''}`, resultSchema: SCHEMAS.research, maxSearch: 10, maxFetch: 10 });
+        const r = run.result || {};
+        const listings = (r.listings || []).map((l) => ({ ...l, url: verifiedLink(l.url, run) })).filter((l) => l.url);
+        const excerpts = (r.excerpts || []).map((x) => ({ ...x, url: verifiedLink(x.url, run) })).filter((x) => x.url && x.quote);
+        if (excerpts.length) {
+          await db.upsertMany('plm_reviews', excerpts.map((x) => ({ org_id: who.orgId, product_id: product.id, source: srcFromUrl(x.url) === 'web' ? 'web' : srcFromUrl(x.url), external_id: 'web-' + hash(x.url, x.quote), rating: x.rating ?? null, title: null, body: x.quote.slice(0, 600), reviewed_at: /^\d{4}-\d{2}-\d{2}/.test(x.date || '') ? x.date.slice(0, 10) : null, url: x.url, verified: null })), 'product_id,source,external_id');
+        }
+        const merged = [...(product.listings || [])];
+        for (const l of listings) { const i = merged.findIndex((m) => m.url === l.url); if (i >= 0) merged[i] = { ...merged[i], ...l }; else merged.push(l); }
+        const rated = merged.filter((l) => l.rating && l.review_count);
+        const cnt = rated.reduce((a, l) => a + Number(l.review_count), 0);
+        await db.update('plm_review_products', `id=eq.${product.id}`, { listings: merged, researched_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...(cnt ? { published_count: cnt, published_rating: Math.round((rated.reduce((a, l) => a + Number(l.rating) * Number(l.review_count), 0) / cnt) * 100) / 100 } : {}) });
+        result = { listings, excerpts_saved: excerpts.length, themes: r.themes || [], notes: r.notes || null };
+      } else if (action === 'analyze') {
+        const rows = await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at&order=reviewed_at.desc.nullslast&limit=2000`);
+        if (!rows?.length) throw new Error('No reviews stored for this product yet. Research it, sync Bazaarvoice or upload a CSV first.');
+        const lines = sampleReviews(rows);
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${rows.length} reviews stored; ${lines.length} included below (all low ratings first).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
+        if (!run.result) throw new Error('The read-out did not finish. Try again.');
+        result = { ...run.result, based_on: lines.length, stored: rows.length };
+        await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      } else {
+        const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,published_rating,published_count,price_note&order=is_ours.desc`);
+        const ready = (prods || []).filter((p) => p.insights);
+        if (ready.length < 2) throw new Error('Analyse at least two products in this category first (ideally ours and a few competitors).');
+        const block = ready.map((p) => `## ${p.is_ours ? 'OURS ' : ''}${p.brand ? p.brand + ' ' : ''}${p.name} [id ${p.id}]${p.published_rating ? ` · ${p.published_rating}★ (${p.published_count} reviews)` : ''}${p.price_note ? ` · ${p.price_note}` : ''}\n${JSON.stringify({ summary: p.insights.summary, attributes: p.insights.attributes, complaints: (p.insights.complaints || []).slice(0, 6), praise: (p.insights.praise || []).slice(0, 5), unmet_needs: p.insights.unmet_needs, product_ideas: p.insights.product_ideas })}`).join('\n\n');
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_opps', question: `Category: ${CATEGORY[category] || category}. ${ready.length} products with read-outs.\n\n${block.slice(0, 90000)}`, resultSchema: SCHEMAS.opps, maxSearch: 0, maxFetch: 0 });
+        if (!run.result) throw new Error('The opportunity scan did not finish. Try again.');
+        result = { ...run.result, products: ready.map((p) => ({ id: p.id, name: p.name, brand: p.brand, is_ours: p.is_ours })) };
+      }
+
+      const done = { status: 'done', result, model: run?.model || null, usage: run?.usage || null, finished_at: new Date().toISOString() };
+      const saved = runId ? await db.update('plm_agent_runs', `id=eq.${runId}`, done).catch(() => null) : null;
+      return res.json({ success: true, run: (saved && saved[0]) || { id: runId, ...done } });
+    } catch (e) {
+      console.error('[plm-reviews]', e?.status || '', e?.message);
+      if (who?.db && runId) await who.db.update('plm_agent_runs', `id=eq.${runId}`, { status: 'failed', error: String(e?.message || e).slice(0, 500), finished_at: new Date().toISOString() }).catch(() => {});
+      return res.status(e?.status && e.status < 500 ? e.status : 200).json({ success: false, error: e?.message || String(e) });
+    }
+  });
+};
+
+module.exports._internal = { SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY };
