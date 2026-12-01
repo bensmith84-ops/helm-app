@@ -6,7 +6,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { callReviews } from "../lib/rdAdvisor";
+import { callReviews, getSupportHookInfo } from "../lib/rdAdvisor";
 import { Icon, Chip, Modal, Seg } from "./work/ui";
 
 export const REVIEW_CATS = [
@@ -136,6 +136,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
 // Support tickets from Gorgias: sync status, and how much product feedback in this
 // category is landing on a card.
 function SupportStrip({ orgId, cat, hasOurs, onAddOurs, onSynced }) {
+  const [hook, setHook] = useState(false);
   const [state, setState] = useState(undefined); const [sum, setSum] = useState([]); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null); const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!orgId) return; let alive = true;
@@ -168,8 +169,41 @@ function SupportStrip({ orgId, cat, hasOurs, onAddOurs, onSynced }) {
       {(msg || r.error) && <div style={{ color: "var(--coral)" }}>{msg || r.error}</div>}
       {!msg && !r.error && r.rate_limited && <div style={{ color: "var(--ink3)" }}>Gorgias was busy, so this run read less. The next run carries on.</div>}
     </div>
-    <button className="hw-btn" disabled={busy} onClick={sync}>{busy ? "Syncing…" : "Sync now"}</button>
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+      <button className="hw-btn" onClick={() => setHook(true)}>Live tickets setup</button>
+      <button className="hw-btn" disabled={busy} onClick={sync}>{busy ? "Syncing…" : "Sync now"}</button>
+    </div>
+    {hook && <HookSetup onClose={() => setHook(false)} />}
   </div>;
+}
+
+// Steps for Gorgias's HTTP integration, with the values to copy.
+function HookSetup({ onClose }) {
+  const [info, setInfo] = useState(null); const [copied, setCopied] = useState(null);
+  useEffect(() => { getSupportHookInfo().then(setInfo); }, []);
+  const copy = async (k, v) => { try { await navigator.clipboard.writeText(v); setCopied(k); setTimeout(() => setCopied(null), 1500); } catch { setCopied("fail"); } };
+  const Val = ({ k, label, v, mono = true }) => <div style={{ marginTop: 6 }}>
+    <div style={{ fontSize: 11.5, color: "var(--ink3)", marginBottom: 3 }}>{label}</div>
+    <div style={{ display: "flex", gap: 6, alignItems: "flex-start" }}>
+      <code style={{ flex: 1, minWidth: 0, fontFamily: mono ? "ui-monospace,monospace" : "inherit", fontSize: 12, background: "var(--surface2,#f4f5f7)", border: "1px solid var(--line)", borderRadius: 6, padding: "6px 8px", wordBreak: "break-all", whiteSpace: "pre-wrap", userSelect: "all" }}>{v}</code>
+      <button className="hw-btn" onClick={() => copy(k, v)}>{copied === k ? "Copied" : "Copy"}</button>
+    </div></div>;
+  const step = (n, title, body) => <div style={{ display: "flex", gap: 10, padding: "10px 0", borderTop: n > 1 ? "1px solid var(--line)" : "none" }}>
+    <div style={{ flex: "none", width: 22, height: 22, borderRadius: 11, background: "var(--accent-soft,#e8f0fe)", color: "var(--accent-ink)", fontSize: 12, fontWeight: 700, display: "grid", placeItems: "center" }}>{n}</div>
+    <div style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 1.5 }}><b>{title}</b>{body}</div></div>;
+  return <Modal title="Send new Gorgias tickets to Helm" onClose={onClose} width={640} footer={<button className="hw-btn primary" onClick={onClose}>Done</button>}>
+    {!info ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Loading…</div> : !info.success ? <div style={{ fontSize: 13, color: "var(--coral)" }}>{info.error}</div> : <div>
+      <p style={{ margin: "0 0 6px", fontSize: 13, color: "var(--ink2)" }}>Gorgias will post each new message to Helm as it arrives. This uses none of your Gorgias API allowance. Helm keeps only customers' messages (redacted) and sorts them on the half-hourly run. Needs a Gorgias admin.</p>
+      {step(1, "Open HTTP integrations", <div>In Gorgias: <b>Settings → HTTP integration</b> (under Account) → <b>Add HTTP integration</b>.</div>)}
+      {step(2, "Name and URL", <><div>Name it <i>Helm – product feedback</i>, then paste the URL.</div><Val k="url" label="URL" v={info.url} /></>)}
+      {step(3, "Method and content", <div>HTTP method <b>POST</b>, request content type <b>application/json</b>.</div>)}
+      {step(4, "Header", <><div>Add one header. Treat the value like a password: it's what lets Gorgias in.</div><Val k="hn" label="Header name" v={info.header_name} /><Val k="hv" label="Header value" v={info.header_value} /></>)}
+      {step(5, "Request body", <><div>Paste exactly this. Customer names and emails are left out on purpose.</div><Val k="body" label="Body" v={info.body} /></>)}
+      {step(6, "Trigger", <div>Tick only <b>{info.trigger}</b>, then <b>Add integration</b>.</div>)}
+      {step(7, "Check it", <div>Once a customer writes in, the integration's <b>Events</b> tab in Gorgias should show successful (200) calls, and this strip's ticket count goes up after the next run.</div>)}
+      {copied === "fail" && <div style={{ fontSize: 12, color: "var(--coral)" }}>Copy isn't allowed here; select the text and copy it instead.</div>}
+    </div>}
+  </Modal>;
 }
 
 function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
