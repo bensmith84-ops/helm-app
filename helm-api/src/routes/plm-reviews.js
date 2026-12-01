@@ -6,8 +6,10 @@
 //   analyze   { product_id }               -> AI read-out of the stored reviews, saved on the card
 //   opps      { category }                 -> category matrix and opportunities from every card's read-out
 //   bv_sync   { product_id }               -> pull the product's reviews from Bazaarvoice (needs BAZAARVOICE_PASSKEY)
+//   support_sync {}                        -> a short Gorgias sync now (the full one runs every 30 minutes)
 const crypto = require('crypto');
 const { runAdvisor, resolveUserDb, makeClient, verifiedLink } = require('../lib/advisor/engine');
+const { syncGorgias } = require('../lib/gorgias-sync');
 
 const arr = (items) => ({ type: 'array', items });
 const s = { type: 'string' }; const n = { type: 'number' };
@@ -44,13 +46,19 @@ const srcFromUrl = (u) => { const h = (() => { try { return new URL(u).hostname;
 const clip = (t, k) => (t && t.length > k ? t.slice(0, k) + '…' : t || '');
 
 // Pick up to ~300 reviews for the read-out, keeping every low rating first.
+// Support tickets ('cx', no rating) get their own share so they neither crowd out
+// reviews nor get dropped.
 function sampleReviews(rows) {
-  const low = rows.filter((r) => r.rating != null && r.rating <= 3);
-  const rest = rows.filter((r) => !(r.rating != null && r.rating <= 3));
-  const out = [...low.slice(0, 180), ...rest.slice(0, 300 - Math.min(low.length, 180))];
+  const cx = rows.filter((r) => r.source === 'cx');
+  const revs = rows.filter((r) => r.source !== 'cx');
+  const low = revs.filter((r) => r.rating != null && r.rating <= 3);
+  const rest = revs.filter((r) => !(r.rating != null && r.rating <= 3));
+  const cxN = Math.min(cx.length, revs.length ? 80 : 300);
+  const lowN = Math.min(low.length, 180);
+  const out = [...low.slice(0, lowN), ...cx.slice(0, cxN), ...rest.slice(0, Math.max(0, 300 - lowN - cxN))];
   let budget = 70000; const lines = [];
   for (const r of out) {
-    const line = `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
+    const line = r.source === 'cx' ? `- [support ticket${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 60)}: ${clip(r.body, 500)}` : `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
     if ((budget -= line.length) < 0) break;
     lines.push(line);
   }
@@ -59,7 +67,7 @@ function sampleReviews(rows) {
 
 async function bazaarvoiceReviews(product, fetchImpl) {
   const key = (process.env.BAZAARVOICE_PASSKEY || '').trim();
-  if (!key) { const e = new Error("Bazaarvoice isn't connected yet. Add the Conversations API passkey to Secret Manager as bazaarvoice-passkey."); e.status = 400; throw e; }
+  if (!key) { const e = new Error("Bazaarvoice isn't connected. Until it is, export reviews from the Bazaarvoice portal and use Upload CSV."); e.status = 400; throw e; }
   if (!product.bv_product_id) { const e = new Error('Set this card\'s Bazaarvoice product ID first.'); e.status = 400; throw e; }
   const host = (process.env.BAZAARVOICE_HOST || 'https://api.bazaarvoice.com').replace(/\/$/, '');
   const out = [];
@@ -83,9 +91,15 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       who = await resolveUserDb(req, { pool, verifyFirebase: verifyFb, fetchImpl });
       if (who.error) return res.status(who.error[0]).json({ success: false, error: who.error[1] });
       const body = req.body || {}; const action = body.action;
-      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
-      if (action !== 'bv_sync' && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
+      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync', 'support_sync'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
+      if (!['bv_sync', 'support_sync'].includes(action) && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
       const db = who.db;
+      if (action === 'support_sync') {
+        const out = await syncGorgias({ pool, orgId: who.orgId, budgetMs: 50000, maxTickets: 100, fetchImpl, anthropicFactory });
+        if (out.skipped === 'not_connected') return res.json({ success: false, error: "Gorgias isn't connected yet." });
+        if (out.skipped === 'already_running') return res.json({ success: true, running: true });
+        return res.json({ success: !out.error, error: out.error || undefined, result: out });
+      }
       let product = null;
       if (['research', 'analyze', 'bv_sync'].includes(action)) {
         if (!body.product_id) return res.status(400).json({ success: false, error: 'product_id required' });
@@ -134,9 +148,9 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         result = { listings, excerpts_saved: excerpts.length, themes: r.themes || [], notes: r.notes || null };
       } else if (action === 'analyze') {
         const rows = await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at&order=reviewed_at.desc.nullslast&limit=2000`);
-        if (!rows?.length) throw new Error('No reviews stored for this product yet. Research it, sync Bazaarvoice or upload a CSV first.');
+        if (!rows?.length) throw new Error('No reviews stored for this product yet. Research it, upload a CSV or wait for support tickets to sync first.');
         const lines = sampleReviews(rows);
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${rows.length} reviews stored; ${lines.length} included below (all low ratings first).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${rows.length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The read-out did not finish. Try again.');
         result = { ...run.result, based_on: lines.length, stored: rows.length };
         await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });

@@ -119,6 +119,7 @@ const JOBS = {
   'warehouse-sync-midday':    { path: '/warehouse-sync',          body: { tasks: ['scorecard', 'scoreboard'] } },
   // Scorecard metrics + key results from Scoreboard keys and Metabase, after each warehouse refresh.
   'scorecard-auto-calc':      { path: '/scorecard-auto-calc',     body: {} },
+  'plm-support-sync':         { path: '/plm-support-sync',        body: {} },
   'dp-daily-sync-verify':     { sql: 'SELECT public.dp_daily_sync_verify_and_log()' },
   // dp-daily-sync was a Postgres fn (dp_daily_sync_fire_all) that internally
   // http_posted to multiple Supabase fns. After cutover, this becomes a

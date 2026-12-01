@@ -1,0 +1,61 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { syncGorgias, _internal } = require('../src/lib/gorgias-sync');
+const { redact, walk, saveMessages, ticketText } = _internal;
+
+test('gorgias: redacts contact details and card-like numbers', () => {
+  const t = redact('Hi, I am jane.doe@example.com, call me on +1 (555) 123-4567. Card 4111 1111 1111 1111. The sheets left white streaks.');
+  assert.ok(!/example\.com|555|4111/.test(t), t);
+  assert.ok(t.includes('white streaks'));
+});
+
+test('gorgias: not connected without key, domain and email', async () => {
+  delete process.env.GORGIAS_API_KEY;
+  const out = await syncGorgias({ pool: { query: () => { throw new Error('should not touch db'); } }, orgId: 'o' });
+  assert.deepEqual(out, { skipped: 'not_connected' });
+});
+
+function page(items, next) { return { ok: true, status: 200, json: async () => ({ data: items, meta: { next_cursor: next } }) }; }
+
+test('gorgias: walk follows cursors and stops at the last item already seen', async () => {
+  const pages = {
+    '': page([{ id: 3, created_datetime: '2026-11-03' }, { id: 2, created_datetime: '2026-11-02' }], 'c2'),
+    c2: page([{ id: 1, created_datetime: '2026-11-01' }, { id: 0, created_datetime: '2026-10-31' }], 'c3'),
+  };
+  const calls = []; const seen = [];
+  const fetchImpl = async (u) => { calls.push(u); const c = new URL(u).searchParams.get('cursor') || ''; return pages[c]; };
+  const cfg = { base: 'https://x.gorgias.com/api', auth: 'Basic x' };
+  const r = await walk(cfg, 'messages', { cursor: null, stopAt: '2026-10-31', deadline: Date.now() + 5000, fetchImpl, onPage: async (it) => seen.push(...it.map((x) => x.id)) });
+  assert.deepEqual(seen, [3, 2, 1]);
+  assert.equal(r.done, true); assert.equal(r.maxAt, '2026-11-03'); assert.equal(calls.length, 2);
+  assert.ok(calls[0].includes('order_by=created_datetime:desc'));
+});
+
+test('gorgias: keeps only customer messages, one row per ticket', async () => {
+  let sent = null;
+  const pool = { query: async (sql, params) => { sent = JSON.parse(params[2]); return { rowCount: sent.length }; } };
+  const n = await saveMessages(pool, 'o', [
+    { id: 1, ticket_id: 9, from_agent: false, created_datetime: '2026-11-02', stripped_text: 'Sheets do not dissolve in cold water' },
+    { id: 2, ticket_id: 9, from_agent: true, created_datetime: '2026-11-02T01', stripped_text: 'Sorry to hear that' },
+    { id: 3, ticket_id: 9, from_agent: false, created_datetime: '2026-11-01', body_text: 'my email is a@b.co' },
+  ]);
+  assert.equal(n, 1);
+  assert.equal(sent[0].at, '2026-11-01');
+  assert.equal(sent[0].msgs.length, 2);
+  assert.ok(!JSON.stringify(sent).includes('Sorry to hear'));
+  assert.ok(!JSON.stringify(sent).includes('a@b.co'));
+  assert.ok(ticketText({ msgs: sent[0].msgs, csat_score: 2, csat_comment: 'still streaky' }).includes('satisfaction survey: 2/5'));
+});
+
+test('reviews: support tickets get their own share of the read-out sample', () => {
+  const { sampleReviews } = require('../src/routes/plm-reviews')._internal;
+  const rows = [
+    ...[...Array(300)].map((_, i) => ({ rating: (i % 5) + 1, body: 'r', source: 'csv' })),
+    ...[...Array(200)].map(() => ({ rating: null, title: 'Residue · negative', body: 't', source: 'cx' })),
+  ];
+  const lines = sampleReviews(rows);
+  const cx = lines.filter((l) => l.includes('[support ticket')).length;
+  assert.equal(cx, 80); assert.ok(lines.length <= 300);
+  const only = sampleReviews(rows.filter((r) => r.source === 'cx'));
+  assert.equal(only.length, 200);
+});

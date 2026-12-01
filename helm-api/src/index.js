@@ -171,6 +171,7 @@ require('./routes/import-auth-users')(app, helpers);
 require('./routes/rd-advisor')(app, helpers);
 require('./routes/plm-copilot')(app, helpers);
 require('./routes/plm-reviews')(app, helpers);
+require('./routes/plm-support-sync')(app, helpers);
 require('./routes/db-inspect')(app, helpers);
 // Ported from Supabase Edge Functions for the cutover.
 require('./routes/notification-dispatch')(app, helpers);
