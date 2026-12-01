@@ -3884,6 +3884,93 @@ function CFODashboard({ isMobile }) {
 // percentages, and a footer that flags any imbalance (Assets ≠ Liabilities + Equity)
 // so the user knows when a sync is stale or a contra-account sign needs review.
 // ═══════════════════════════════════════════════════════════════════════════════
+// Month-end trend of assets, liabilities and equity, straight from QuickBooks
+// (BalanceSheet report summarized by month) via helm-api /qbo-balance-trend.
+function BalanceTrend({ T, fmtK, isMobile }) {
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [hover, setHover] = useState(null);
+  useEffect(() => {
+    let alive = true; setData(null); setErr(null);
+    (async () => {
+      const end = year === thisYear ? new Date().toISOString().slice(0, 10) : `${year}-12-31`;
+      const { data: j, error } = await supabase.functions.invoke("qbo-balance-trend", { body: { start: `${year}-01-01`, end } });
+      if (!alive) return;
+      if (error || j?.error) setErr(j?.error || error?.message || "Couldn't load the trend"); else setData(j);
+    })();
+    return () => { alive = false; };
+  }, [year]); // eslint-disable-line react-hooks/exhaustive-deps
+  const S = data?.series || {};
+  const pick = (...names) => names.map((n) => S[n]).find(Boolean) || null;
+  const lines = [
+    { key: "Assets", vals: pick("Total Assets"), color: T.green },
+    { key: "Liabilities", vals: pick("Total Liabilities"), color: T.red },
+    { key: "Equity", vals: pick("Total Equity"), color: T.purple },
+  ].filter((l) => l.vals);
+  const months = data?.months || [];
+  const extra = [
+    ["Current assets", pick("Total Current Assets")],
+    ["Current liabilities", pick("Total Current Liabilities")],
+    ["Cash (bank accounts)", pick("Total Bank Accounts")],
+  ].filter(([, v]) => v);
+  const ca = pick("Total Current Assets"), cl = pick("Total Current Liabilities");
+  if (ca && cl) extra.push(["Working capital", ca.map((v, i) => v - (cl[i] || 0))]);
+  const W = 760, H = 240, L = 58, R = 14, TOP = 14, B = 28;
+  const all = lines.flatMap((l) => l.vals);
+  const max = all.length ? Math.max(...all, 0) : 1, min = all.length ? Math.min(...all, 0) : 0;
+  const pad = (max - min) * 0.08 || 1; const ymax = max + pad, ymin = min < 0 ? min - pad : 0;
+  const x = (i) => L + (months.length > 1 ? (i * (W - L - R)) / (months.length - 1) : (W - L - R) / 2);
+  const y = (v) => TOP + ((ymax - v) / (ymax - ymin)) * (H - TOP - B);
+  const ticks = [0, 1, 2, 3, 4].map((k) => ymin + ((ymax - ymin) * k) / 4);
+  const card = { background: T.surface, border: `1px solid ${T.border}`, borderRadius: 12, padding: "16px 18px" };
+  return (
+    <div style={card}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ fontSize: 15, fontWeight: 800, color: T.text }}>Month-end trend</div>
+        <div style={{ fontSize: 11.5, color: T.text3 }}>From QuickBooks, each month as the books stand today{year === thisYear ? "; this month is to date" : ""}</div>
+        <span style={{ flex: 1 }} />
+        <select value={year} onChange={(e) => setYear(+e.target.value)} aria-label="Year" style={{ padding: "5px 8px", fontSize: 12, background: T.surface2, color: T.text, border: `1px solid ${T.border}`, borderRadius: 6 }}>
+          {[thisYear, thisYear - 1, thisYear - 2].map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+      </div>
+      {err ? <div style={{ fontSize: 12.5, color: T.red, padding: "20px 0" }}>{err}</div>
+        : !data ? <div style={{ fontSize: 12.5, color: T.text3, padding: "40px 0", textAlign: "center" }}>Asking QuickBooks for {year} month-ends…</div>
+        : <>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 12, color: T.text2, marginBottom: 4 }}>
+            {lines.map((l) => <span key={l.key} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span style={{ width: 14, height: 3, borderRadius: 2, background: l.color }} />{l.key}</span>)}
+          </div>
+          <div style={{ position: "relative" }}>
+            <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", display: "block" }} role="img" aria-label={`Assets, liabilities and equity by month, ${year}`} onMouseLeave={() => setHover(null)}>
+              {ticks.map((t, k) => <g key={k}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke={T.border} /><text x={L - 8} y={y(t) + 4} textAnchor="end" style={{ fontSize: 10.5, fill: T.text3 }}>{fmtK(t)}</text></g>)}
+              {months.map((m, i) => <text key={m.key} x={x(i)} y={H - 8} textAnchor="middle" style={{ fontSize: 10.5, fill: hover === i ? T.text : T.text3, fontWeight: hover === i ? 700 : 400 }}>{m.label.slice(0, 3)}</text>)}
+              {hover != null && <line x1={x(hover)} x2={x(hover)} y1={TOP} y2={H - B} stroke={T.text3} strokeDasharray="3 3" />}
+              {lines.map((l) => <g key={l.key}>
+                <polyline fill="none" stroke={l.color} strokeWidth={2} strokeLinejoin="round" points={l.vals.map((v, i) => `${x(i)},${y(v)}`).join(" ")} />
+                {l.vals.map((v, i) => <circle key={i} cx={x(i)} cy={y(v)} r={hover === i ? 4.5 : 3} fill={T.surface} stroke={l.color} strokeWidth={2} />)}
+              </g>)}
+              {months.map((m, i) => <rect key={m.key} x={x(i) - (W - L - R) / Math.max(1, months.length - 1) / 2} y={TOP} width={(W - L - R) / Math.max(1, months.length - 1)} height={H - TOP - B} fill="transparent" onMouseEnter={() => setHover(i)} />)}
+            </svg>
+            {hover != null && <div style={{ position: "absolute", top: 6, left: `${Math.min(78, Math.max(8, (x(hover) / W) * 100))}%`, transform: "translateX(-50%)", background: T.surface, border: `1px solid ${T.border}`, borderRadius: 8, padding: "8px 10px", fontSize: 12, boxShadow: "0 4px 14px rgba(0,0,0,.12)", pointerEvents: "none", whiteSpace: "nowrap" }}>
+              <div style={{ fontWeight: 700, color: T.text, marginBottom: 4 }}>{months[hover].label}</div>
+              {lines.map((l) => <div key={l.key} style={{ display: "flex", gap: 12, justifyContent: "space-between", color: T.text2 }}><span>{l.key}</span><b style={{ color: T.text }}>{fmtK(l.vals[hover])}</b></div>)}
+            </div>}
+          </div>
+          <div style={{ overflowX: "auto", marginTop: 12 }}>
+            <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+              <thead><tr><th style={{ textAlign: "left", padding: "6px 8px", color: T.text3, fontWeight: 600, borderBottom: `1px solid ${T.border}` }}>Month-end</th>{months.map((m) => <th key={m.key} style={{ textAlign: "right", padding: "6px 8px", color: T.text3, fontWeight: 600, borderBottom: `1px solid ${T.border}`, whiteSpace: "nowrap" }}>{m.label.slice(0, 3)}</th>)}</tr></thead>
+              <tbody>{[...lines.map((l) => [l.key, l.vals, l.color]), ...extra.map(([k, v]) => [k, v, null])].map(([k, v, c]) => <tr key={k}>
+                <td style={{ padding: "6px 8px", borderBottom: `1px solid ${T.border}`, color: T.text, fontWeight: c ? 700 : 500, whiteSpace: "nowrap" }}>{c && <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: c, marginRight: 6 }} />}{k}</td>
+                {v.map((n, i) => <td key={i} style={{ padding: "6px 8px", textAlign: "right", borderBottom: `1px solid ${T.border}`, color: n < 0 ? T.red : T.text, whiteSpace: "nowrap" }}>{fmtK(n)}</td>)}
+              </tr>)}</tbody>
+            </table>
+          </div>
+        </>}
+    </div>
+  );
+}
+
 function BalanceSheetView({ isMobile }) {
   const T = typeof window !== "undefined" && document.body.dataset.theme === "dark"
     ? { bg:"#0a0a0f",surface:"#13131a",surface2:"#1a1a24",surface3:"#22222e",text:"#e8e8f0",text2:"#b0b0c0",text3:"#6b6b80",border:"#2a2a3a",accent:"#6366f1",green:"#10B981",red:"#EF4444",yellow:"#F59E0B",purple:"#8B5CF6" }
@@ -4022,6 +4109,8 @@ function BalanceSheetView({ isMobile }) {
           Hide $0 accounts
         </label>
       </div>
+
+      <BalanceTrend T={T} fmtK={fmtK} isMobile={isMobile} />
 
       {/* Summary tiles, sourced from QBO's own subtotal rows so they match the
           QBO BS report exactly (contra-equity is netted, etc.). */}
