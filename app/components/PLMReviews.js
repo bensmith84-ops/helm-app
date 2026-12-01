@@ -295,12 +295,34 @@ function parseCsv(text) {
   return rows;
 }
 const GUESS = { rating: /^(rating|stars?|overall|score|review rating)$/i, title: /title|headline|summary/i, body: /^(review|review text|text|body|content|comment|review body|reviewtext)$/i, date: /date|submitted|submission|created|time/i, product: /product ?(id|name)?|asin|sku|item/i, id: /^(review ?id|id)$/i };
+// Bazaarvoice API JSON (an array of reviews, or a response with Results): the
+// columns the import maps, plus extra fields kept per review. No reviewer details.
+function bvMeta(x) {
+  const sec = x.SecondaryRatings || {}; const inc = x.ContextDataValues?.IncentivizedReview?.Value ?? (x.Badges?.incentivizedReview ? "True" : null);
+  const m = { quality: sec.Quality?.Value ?? null, value: sec.Value?.Value ?? null, recommended: typeof x.IsRecommended === "boolean" ? x.IsRecommended : null,
+    incentivized: inc == null ? null : String(inc).toLowerCase() === "true", solicited: x.CampaignId ? /^BV_PIE|SAMPL/i.test(x.CampaignId) : null, campaign: x.CampaignId || null, syndicated: x.IsSyndicated === true ? true : null };
+  return Object.fromEntries(Object.entries(m).filter(([, v]) => v != null));
+}
+function parseBvJson(text) {
+  let j; try { j = JSON.parse(text); } catch { return null; }
+  const list = Array.isArray(j) ? j : Array.isArray(j?.Results) ? j.Results : null;
+  if (!list?.length || !list.some((x) => x && (x.ReviewText != null || x.Rating != null))) return null;
+  const rows = [["Id", "ProductId", "Product name", "Rating", "Title", "ReviewText", "SubmissionTime"]];
+  for (const x of list) { const r = [x.Id, x.ProductId, x.OriginalProductName || "", x.Rating, x.Title || "", x.ReviewText || "", x.SubmissionTime || ""]; r.meta = bvMeta(x); r.verified = x.Badges?.verifiedPurchaser ? true : null; r.altName = x.OriginalProductName; rows.push(r); }
+  return rows;
+}
+
 function CsvModal({ products, cat, fixedProduct, onClose, onDone }) {
   const { orgId } = useAuth();
-  const [rows, setRows] = useState(null); const [map, setMap] = useState({}); const [source, setSource] = useState("bazaarvoice"); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null); const [err, setErr] = useState(null);
-  const load = async (file) => {
+  const [rows, setRows] = useState(null); const [map, setMap] = useState({}); const [source, setSource] = useState("bazaarvoice"); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null); const [err, setErr] = useState(null); const [paste, setPaste] = useState(""); const [isBv, setIsBv] = useState(false); const [linked, setLinked] = useState({});
+  const load = async (file) => loadText(await file.text());
+  const loadText = (text) => {
     setErr(null); setMsg(null);
-    const text = await file.text(); const r = parseCsv(text);
+    const bv = parseBvJson(text);
+    if (bv) { setIsBv(true); setRows(bv); setMap({ id: 0, product: 1, rating: 3, title: 4, body: 5, date: 6 }); setSource("bazaarvoice"); return; }
+    if (/^\s*[\[{]/.test(text)) { setErr("That JSON isn't a list of Bazaarvoice reviews. For other sources, use a CSV."); return; }
+    setIsBv(false);
+    const r = parseCsv(text);
     if (r.length < 2) { setErr("That file has no rows."); return; }
     const head = r[0]; const m = {};
     for (const [k, re] of Object.entries(GUESS)) { const i = head.findIndex((h) => re.test(String(h).trim())); if (i >= 0 && !Object.values(m).includes(i)) m[k] = i; }
@@ -310,14 +332,22 @@ function CsvModal({ products, cat, fixedProduct, onClose, onDone }) {
   };
   const head = rows?.[0] || []; const data = rows ? rows.slice(1) : [];
   const match = (v) => { const s = String(v || "").trim().toLowerCase(); if (!s) return null; return products.find((p) => [p.bv_product_id, p.asin, p.name, `${p.brand || ""} ${p.name}`].filter(Boolean).some((x) => String(x).trim().toLowerCase() === s)) || null; };
-  const target = (r) => fixedProduct || (map.product != null ? match(r[map.product]) : null);
+  const target = (r) => fixedProduct || (isBv && linked[String(r[1])] ? products.find((p) => p.id === linked[String(r[1])]) : null) || (map.product != null ? match(r[map.product]) : null) || (r.altName ? match(r.altName) : null);
+  // Link a Bazaarvoice product ID to a card: saved on the card, so later uploads and syncs match too.
+  const link = async (bvId, cardId) => {
+    if (!cardId) return; setErr(null);
+    const { error } = await supabase.from("plm_review_products").update({ bv_product_id: bvId, updated_at: new Date().toISOString() }).eq("id", cardId);
+    if (error) { setErr(error.message); return; }
+    setLinked((l) => ({ ...l, [bvId]: cardId }));
+  };
+  const missingIds = isBv && !fixedProduct ? [...new Map(data.filter((r) => !target(r) && r[1]).map((r) => [String(r[1]), r[2]])).entries()] : [];
   const ready = data.filter((r) => map.body != null && (r[map.body] || "").trim() && target(r));
   const unmatched = fixedProduct ? 0 : data.length - ready.length;
   const toDate = (v) => { const d = new Date(v); return isNaN(d) ? null : d.toISOString().slice(0, 10); };
   const go = async () => {
     setBusy(true); setErr(null);
     const recs = ready.map((r) => { const p = target(r); const body = String(r[map.body]).trim(); const date = map.date != null ? toDate(r[map.date]) : null;
-      return { org_id: orgId, product_id: p.id, source, external_id: map.id != null && r[map.id] ? String(r[map.id]).trim() : "csv-" + hashStr(body + "|" + (date || "") + "|" + (map.rating != null ? r[map.rating] : "")), rating: map.rating != null ? (parseFloat(r[map.rating]) || null) : null, title: map.title != null ? String(r[map.title] || "").slice(0, 300) || null : null, body: body.slice(0, 5000), reviewed_at: date, url: null, verified: null }; });
+      return { org_id: orgId, product_id: p.id, source, meta: r.meta || null, external_id: map.id != null && r[map.id] ? String(r[map.id]).trim() : "csv-" + hashStr(body + "|" + (date || "") + "|" + (map.rating != null ? r[map.rating] : "")), rating: map.rating != null ? (parseFloat(r[map.rating]) || null) : null, title: map.title != null ? String(r[map.title] || "").slice(0, 300) || null : null, body: body.slice(0, 5000), reviewed_at: date, url: null, verified: r.verified ?? null }; });
     let saved = 0;
     for (let i = 0; i < recs.length; i += 500) {
       const { data: d, error } = await supabase.from("plm_reviews").upsert(recs.slice(i, i + 500), { onConflict: "product_id,source,external_id", ignoreDuplicates: true }).select("id");
@@ -329,7 +359,10 @@ function CsvModal({ products, cat, fixedProduct, onClose, onDone }) {
   return <Modal title={fixedProduct ? `Upload reviews for ${fixedProduct.name}` : `Upload reviews · ${CAT_LABEL[cat]}`} onClose={onClose} width={720} footer={rows && !msg ? <><span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{ready.length.toLocaleString()} ready{unmatched ? ` · ${unmatched.toLocaleString()} rows don't match a product card` : ""}</span><button className="hw-btn primary" disabled={busy || !ready.length} onClick={go}>{busy ? "Importing…" : `Import ${ready.length.toLocaleString()} reviews`}</button></> : msg ? <button className="hw-btn primary" onClick={onClose}>Done</button> : null}>
     {!rows ? <div>
       <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--ink2)" }}>Any review export works: Bazaarvoice, Amazon, Walmart or Target, or a survey. Columns are matched automatically and you can change them. {fixedProduct ? "Every row goes to this product." : "Rows are matched to product cards by the product ID, ASIN or name column."}</p>
-      <input type="file" accept=".csv,.tsv,text/csv" onChange={(e) => e.target.files[0] && load(e.target.files[0])} />
+      <input type="file" accept=".csv,.tsv,.json,text/csv,application/json" onChange={(e) => e.target.files[0] && load(e.target.files[0])} />
+      <div style={{ fontSize: 12.5, color: "var(--ink3)", margin: "12px 0 6px" }}>Or paste CSV or Bazaarvoice JSON:</div>
+      <textarea className="hw-input rv-paste" value={paste} onChange={(e) => setPaste(e.target.value)} rows={5} placeholder='[{"Id": "…", "ProductId": "…", "Rating": 5, "ReviewText": "…"}]' style={{ width: "100%", fontFamily: "ui-monospace,monospace", fontSize: 12 }} />
+      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 6 }}><button className="hw-btn" disabled={!paste.trim()} onClick={() => loadText(paste)}>Use pasted text</button></div>
       {err && <div style={{ color: "var(--coral)", fontSize: 12.5, marginTop: 8 }}>{err}</div>}
     </div> : msg ? <div style={{ fontSize: 14, color: "var(--green)" }}>{msg} Read the reviews on each card to update its read-out.</div> : <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 8 }}>
@@ -338,6 +371,13 @@ function CsvModal({ products, cat, fixedProduct, onClose, onDone }) {
       </div>
       <div style={{ fontSize: 12, color: "var(--ink3)" }}>{data.length.toLocaleString()} rows in the file. First rows:</div>
       <div style={{ maxHeight: 200, overflow: "auto", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }}>{data.slice(0, 5).map((r, i) => <div key={i} style={{ padding: "6px 8px", borderTop: i ? "1px solid var(--line)" : "none" }}><b>{map.rating != null ? `${r[map.rating]}★ ` : ""}{map.title != null ? r[map.title] : ""}</b> {map.body != null ? String(r[map.body]).slice(0, 180) : <i>Pick the review text column</i>}{!fixedProduct && <span style={{ color: target(r) ? "var(--green)" : "var(--coral)" }}> · {target(r)?.name || "no matching card"}</span>}</div>)}</div>
+      {missingIds.length > 0 && <div style={{ fontSize: 12.5, color: "var(--ink2)", background: "var(--surface2,#f6f7f9)", borderRadius: 8, padding: "8px 10px" }}>
+        No card has {missingIds.length === 1 ? "this Bazaarvoice product ID" : "these Bazaarvoice product IDs"} yet. Link {missingIds.length === 1 ? "it" : "each"} to a card (the ID is saved on the card) or add the product first:
+        {missingIds.slice(0, 8).map(([id, name]) => <div key={id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+          <span style={{ fontFamily: "ui-monospace,monospace", fontSize: 12, flex: "1 1 220px", minWidth: 0 }}>{id}{name ? ` · ${name}` : ""}</span>
+          <select className="hw-input" style={{ width: "auto", height: 30, maxWidth: "100%" }} value="" onChange={(e) => link(id, e.target.value)} aria-label={`Card for ${id}`}><option value="">Link to card…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.brand ? p.brand + " " : ""}{p.name}{p.bv_product_id ? ` (has ${p.bv_product_id})` : ""}</option>)}</select>
+        </div>)}</div>}
+      {isBv && <div style={{ fontSize: 12, color: "var(--ink3)" }}>Bazaarvoice JSON: quality and value scores, recommend, incentivised and how the review was collected are kept. Reviewer names, locations, age and gender are not.</div>}
       {err && <div style={{ color: "var(--coral)", fontSize: 12.5 }}>{err}</div>}
     </div>}
   </Modal>;
@@ -348,7 +388,7 @@ function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (Math.im
 function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenProgram }) {
   const [sure, setSure] = useState(false);
   const [tab, setTab] = useState("readout"); const [revs, setRevs] = useState(null); const [f, setF] = useState({ stars: "all", source: "all", q: "" }); const [csv, setCsv] = useState(false); const [bvMsg, setBvMsg] = useState(null);
-  useEffect(() => { if (!p || tab !== "reviews") return; supabase.from("plm_reviews").select("id,rating,title,body,source,reviewed_at,url").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(1000).then((r) => setRevs(r.data || [])); }, [p?.id, tab, st?.n]); // eslint-disable-line
+  useEffect(() => { if (!p || tab !== "reviews") return; supabase.from("plm_reviews").select("id,rating,title,body,source,reviewed_at,url,meta").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(1000).then((r) => setRevs(r.data || [])); }, [p?.id, tab, st?.n]); // eslint-disable-line
   if (!p) return null;
   const ins = p.insights; const working = busy["r" + p.id] || busy["a" + p.id];
   const prog = (programs || []).find((x) => x.id === p.program_id);
@@ -391,7 +431,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
         <button className="hw-btn sm" onClick={() => setCsv(true)}>Upload CSV</button>
       </div>
       {!revs ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Loading…</div> : !shown.length ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>No reviews match.</div> : <div style={{ maxHeight: 460, overflow: "auto" }}>{shown.slice(0, 200).map((r) => <div key={r.id} className="rv-rev">
-        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--ink3)" }}><b style={{ color: scoreCol(r.rating) }}>{r.rating != null ? `${r.rating}★` : r.source === "cx" ? "Ticket" : "–"}</b><span>{SRC_LABEL[r.source] || r.source}</span>{r.reviewed_at && <span>{r.reviewed_at}</span>}{r.url && <a href={r.url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{host(r.url)}</a>}</div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--ink3)" }}><b style={{ color: scoreCol(r.rating) }}>{r.rating != null ? `${r.rating}★` : r.source === "cx" ? "Ticket" : "–"}</b><span>{SRC_LABEL[r.source] || r.source}</span>{r.meta?.solicited && <span title="The customer was emailed and asked for a review">asked</span>}{r.meta?.incentivized && <span style={{ color: "var(--amber)" }}>incentivised</span>}{r.meta?.recommended === false && <span style={{ color: "var(--coral)" }}>wouldn't recommend</span>}{(r.meta?.quality != null || r.meta?.value != null) && <span>{[r.meta.quality != null && `Quality ${r.meta.quality}`, r.meta.value != null && `Value ${r.meta.value}`].filter(Boolean).join(" · ")}</span>}{r.reviewed_at && <span>{r.reviewed_at}</span>}{r.url && <a href={r.url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{host(r.url)}</a>}</div>
         {r.title && <div style={{ fontWeight: 650, marginTop: 2 }}>{r.title}</div>}<div style={{ color: "var(--ink2)", marginTop: 2, lineHeight: 1.45 }}>{r.body}</div>
       </div>)}{shown.length > 200 && <div style={{ fontSize: 12, color: "var(--ink3)", padding: 8 }}>Showing 200 of {shown.length}. Narrow the filter to see more.</div>}</div>}
     </div>}
