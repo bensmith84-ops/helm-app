@@ -59,6 +59,7 @@ const ADMIN = [
   '/manage-user', '/shopify-store-token', '/ai-deploy',
   '/admin/import-auth-users', '/admin/db-inspect',
   '/warehouse-sync',
+  '/plm-support-sync',
 ];
 
 function classify(method, path) {
@@ -105,7 +106,7 @@ async function resolveProfile(pool, firebaseUid) {
 // everything that talks to the outside world: syncing QuickBooks would rotate
 // the live refresh token, and Slack/email routes would message real people.
 // (Sheets syncs are allowed: they only read the sheet and write the copy.)
-const PREVIEW_BLOCK = /^\/(qbo-|shopify-|slack-|cx-email|cx-export|gmail-|send-invite|invite-|ramp-|google-docs|meta-social|tiktok-|asana-|call-manager|livekit|esign|scorecard-auto-calc|cron|data-mirror|admin\/)/;
+const PREVIEW_BLOCK = /^\/(qbo-|shopify-|slack-|cx-email|cx-export|gmail-|send-invite|invite-|ramp-|google-docs|meta-social|tiktok-|asana-|call-manager|livekit|esign|scorecard-auto-calc|plm-support-sync|cron|data-mirror|admin\/)/;
 
 // Admin tools that only read the copy (or write Firebase) are allowed on preview.
 const PREVIEW_ALLOWED_ADMIN = new Set(['/admin/import-auth-users', '/admin/db-inspect']);
