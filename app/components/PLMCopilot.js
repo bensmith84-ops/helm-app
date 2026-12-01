@@ -122,6 +122,19 @@ export const COPILOT_CSS = `
 @media (max-width:640px){.cp-kv{grid-template-columns:1fr}}
 `;
 
+// "Something else": a free-text answer next to the preset options.
+function OtherAnswer({ value, onSave, placeholder }) {
+  const [open, setOpen] = useState(false); const [text, setText] = useState(value || "");
+  useEffect(() => { if (value) setText(value); }, [value]);
+  const save = () => { const t = text.trim(); if (!t) return; onSave(t); setOpen(false); };
+  if (!open) return <button className={"cp-opt" + (value ? " on" : "")} onClick={() => setOpen(true)} title={value || "Type your own answer"}>{value ? `Something else: ${value.length > 48 ? value.slice(0, 46) + "…" : value}` : "Something else…"}</button>;
+  return <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flex: "1 1 320px", minWidth: 0 }}>
+    <input className="hw-input" autoFocus value={text} placeholder={placeholder || "Describe what you want"} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setOpen(false); }} style={{ flex: 1, minWidth: 0, height: 34 }} aria-label="Your own answer" />
+    <button className="hw-btn primary sm" disabled={!text.trim()} onClick={save}>Save</button>
+    <button className="hw-btn ghost sm" onClick={() => setOpen(false)}>Cancel</button>
+  </span>;
+}
+
 // ───────── data hooks ─────────
 function useAgentRuns(programId, orgId) {
   const [runs, setRuns] = useState(null); const [tick, setTick] = useState(0);
@@ -232,7 +245,8 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
       {questions.map((q) => <div key={q.question} className="cp-need">
         <Icon name="msg" size={16} style={{ color: "var(--amber)", marginTop: 2 }} />
         <span style={{ flex: 1, minWidth: 0 }}><b>{q.question}</b>{q.why && <div style={{ fontSize: 12.5, color: "var(--ink3)" }}>{q.why}</div>}
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 7 }}>{(q.options || []).map((o) => <button key={o} className={"cp-opt" + (answers[q.question] === o ? " on" : "")} onClick={() => saveAnswer(q, o)}>{o}</button>)}</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 7 }}>{(q.options || []).map((o) => <button key={o} className={"cp-opt" + (answers[q.question] === o ? " on" : "")} onClick={() => saveAnswer(q, o)}>{o}</button>)}
+            <OtherAnswer value={answers[q.question] && !(q.options || []).includes(answers[q.question]) ? answers[q.question] : ""} onSave={(t) => saveAnswer(q, t)} placeholder="e.g. once a month, but a 24-tablet pack" /></div>
         </span>
       </div>)}
       {Object.keys(answers).length > 0 && <div style={{ paddingTop: 8 }}><button className="hw-btn primary sm" onClick={runPlan} disabled={planning}>Update the plan with my answers</button></div>}
@@ -337,11 +351,13 @@ export function GuidedFlow({ program, formula, kind, initialBrief, onClose, onDo
   const [step, setStep] = useState("brief"); const [run, setRun] = useState(null); const [err, setErr] = useState(null); const [, setT] = useState(0);
   useEffect(() => { if (step !== "run") return; const t = setInterval(() => setT((x) => x + 1), 1000); return () => clearInterval(t); }, [step]);
   const started = useRef(null);
-  const pick = (q, o) => setAns((p) => { if (!q.multi) return { ...p, [q.key]: o }; const s = new Set(p[q.key] || []); s.has(o) ? s.delete(o) : s.add(o); return { ...p, [q.key]: [...s] }; });
+  const pick = (q, o) => setAns((p) => { if (!q.multi) return { ...p, [q.key]: o, [q.key + "__other"]: undefined }; const s = new Set(p[q.key] || []); s.has(o) ? s.delete(o) : s.add(o); return { ...p, [q.key]: [...s] }; });
   const canStart = kind !== "source_rm" || picked.size > 0;
   const start = async () => {
     setErr(null); setStep("run"); started.current = new Date().toISOString();
-    const full = { ...brief, ...Object.fromEntries(Object.entries(ans).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : v])) };
+    const merged = {};
+    for (const q of F.qs) { const v = [].concat(ans[q.key] || [], ans[q.key + "__other"] || []).filter(Boolean); if (v.length) merged[q.key] = v.join(", "); }
+    const full = { ...brief, ...merged };
     const r = await startRun({ action: "source", kind, program_id: program.id, brief: full, items: kind === "source_rm" ? ingredients.filter((i) => picked.has(i.name)) : undefined });
     if (!r.success) { setErr(r.error); setStep("brief"); return; }
     setRun(r.run); setStep("review"); onDone && onDone();
@@ -360,7 +376,8 @@ export function GuidedFlow({ program, formula, kind, initialBrief, onClose, onDo
       </div>}
       {F.qs.map((q) => <div key={q.key} className="cp-q">
         <div style={{ fontWeight: 650 }}>{q.q}</div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>{q.opts.map((o) => { const on = q.multi ? (ans[q.key] || []).includes(o) : ans[q.key] === o; return <button key={o} className={"cp-opt" + (on ? " on" : "")} onClick={() => pick(q, o)}>{o}</button>; })}</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>{q.opts.map((o) => { const on = q.multi ? (ans[q.key] || []).includes(o) : ans[q.key] === o; return <button key={o} className={"cp-opt" + (on ? " on" : "")} onClick={() => pick(q, o)}>{o}</button>; })}
+          <OtherAnswer value={ans[q.key + "__other"] || ""} onSave={(t) => setAns((p) => ({ ...p, [q.key + "__other"]: t, ...(q.multi ? {} : { [q.key]: undefined }) }))} /></div>
       </div>)}
       {err && <div style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
     </div> : <div>
