@@ -3898,12 +3898,14 @@ function BalanceTrend({ T, fmtK, isMobile }) {
       const end = year === thisYear ? new Date().toISOString().slice(0, 10) : `${year}-12-31`;
       const { data: j, error } = await supabase.functions.invoke("qbo-balance-trend", { body: { start: `${year}-01-01`, end } });
       if (!alive) return;
-      if (error || j?.error) setErr(j?.error || error?.message || "Couldn't load the trend"); else setData(j);
+      let msg = j?.error;
+      if (error && !msg) { try { const b = await error.context?.json?.(); msg = b?.error; } catch {} }
+      if (error || j?.error) setErr(msg || error?.message || "Couldn't load the trend"); else setData(j);
     })();
     return () => { alive = false; };
   }, [year]); // eslint-disable-line react-hooks/exhaustive-deps
   const S = data?.series || {};
-  const pick = (...names) => names.map((n) => S[n]).find(Boolean) || null;
+  const pick = (...names) => names.map((n) => S[n.toLowerCase()]).find(Boolean) || null;
   const lines = [
     { key: "Assets", vals: pick("Total Assets"), color: T.green },
     { key: "Liabilities", vals: pick("Total Liabilities"), color: T.red },

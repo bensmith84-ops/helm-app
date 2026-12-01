@@ -5,7 +5,7 @@
 //
 // Body: { start: "2026-01-01", end: "2026-12-02" }   (defaults: Jan 1 this year to today)
 // Response: { months: [{ key: "2026-01", label: "Jan 2026", end: "2026-01-31" }],
-//   series: { "Total Assets": [..], "Total Liabilities": [..], "Total Equity": [..], ... } }
+//   series: { "total assets": [..], "total liabilities": [..], "total equity": [..], ... } }  (labels lower-cased)
 const { qboFetch, getQboBase, getActiveConnection, ensureToken } = require('../lib/qbo');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -18,7 +18,7 @@ function summaries(report) {
   const walk = (rows) => {
     for (const r of rows || []) {
       const s = r.Summary?.ColData;
-      if (s && s[0]?.value) out[s[0].value] = s.slice(1).map((c) => num(c.value));
+      if (s && s[0]?.value) out[String(s[0].value).trim().toLowerCase()] = s.slice(1).map((c) => num(c.value));
       if (r.Rows?.Row) walk(r.Rows.Row);
     }
   };
@@ -49,7 +49,10 @@ module.exports = function (app, { pool }) {
       const report = await qboFetch(url, token);
       const m = months(report);
       const series = summaries(report);
-      if (!m.length || !series['Total Assets']) return res.status(502).json({ error: 'QuickBooks returned no balance sheet for that range' });
+      if (!m.length || !series['total assets']) {
+        console.error('[qbo-balance-trend] unexpected report', JSON.stringify({ cols: (report?.Columns?.Column || []).map((c) => c.ColTitle), labels: Object.keys(series).slice(0, 30), fault: report?.Fault || null }).slice(0, 2000));
+        return res.status(502).json({ error: `QuickBooks returned no balance sheet totals for that range (${m.length} columns, ${Object.keys(series).length} total rows)`, labels: Object.keys(series).slice(0, 30) });
+      }
       return res.json({ start, end, months: m, series, currency: report?.Header?.Currency || 'USD', generated_at: new Date().toISOString() });
     } catch (e) {
       console.error('[qbo-balance-trend]', e?.message);
