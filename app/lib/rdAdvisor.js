@@ -49,3 +49,14 @@ export async function callReviews(body) {
     return data;
   } catch (e) { return { success: false, error: String(e?.message || e) }; }
 }
+
+// Admin: what to paste into Gorgias's HTTP integration (URL, header, body).
+export async function getSupportHookInfo() {
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  if (!token) return { success: false, error: "Session expired. Refresh the page and try again." };
+  try {
+    const res = await fetch(`${HELM_API_BASE}/plm-support-hook-info`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: "{}" });
+    if (res.status === 403) return { success: false, error: "Only Helm admins can see the Gorgias setup details." };
+    return await res.json().catch(() => ({ success: false, error: `Setup details returned ${res.status}` }));
+  } catch (e) { return { success: false, error: String(e?.message || e) }; }
+}

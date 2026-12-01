@@ -39,6 +39,7 @@ const PUBLIC = [
   ['POST', '/admin/shopify-token-relay'], // own backfill-key check
   ['POST', '/slack-interactivity'],  // Slack signing secret
   ['POST', '/livekit-webhook'],      // LiveKit webhook signature
+  ['POST', '/gorgias-hook'],         // own X-Helm-Token check
   ['*', '/meta-social'],             // Meta webhook verify token / signature
   ['*', '/esign'],                   // signer links for external signers
   ['*', '/esign-pdf'],
@@ -60,6 +61,7 @@ const ADMIN = [
   '/admin/import-auth-users', '/admin/db-inspect',
   '/warehouse-sync',
   '/plm-support-sync',
+  '/plm-support-hook-info',
 ];
 
 function classify(method, path) {
