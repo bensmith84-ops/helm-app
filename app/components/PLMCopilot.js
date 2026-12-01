@@ -166,9 +166,10 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
 
   const runPlan = useCallback(async () => {
     setErr(null);
+    const ri = (runs || []).filter((r) => r.kind === "review_insight" && ["done", "reviewed"].includes(r.status)).slice(0, 6).map((r) => `- ${r.result?.title}: ${r.result?.insight || ""} Brief: ${r.result?.brief || ""}`).join("\n");
     const prior = plan?.result?.answers ? Object.entries(plan.result.answers).map(([q, a]) => `- ${q}: ${a}`).join("\n") : "";
     const extra = Object.entries(answers).map(([q, a]) => `- ${q}: ${a}`).join("\n");
-    const r = await startRun({ action: "plan", program_id: program.id, checklist: checklistText(check) + ((prior || extra) ? `\n\nThe team answered:\n${[prior, extra].filter(Boolean).join("\n")}` : "") });
+    const r = await startRun({ action: "plan", program_id: program.id, checklist: checklistText(check) + (ri ? `\n\nCustomer review opportunities sent to this program:\n${ri}` : "") + ((prior || extra) ? `\n\nThe team answered:\n${[prior, extra].filter(Boolean).join("\n")}` : "") });
     if (!r.success) setErr(r.error); else { setAnswers({}); if (Object.keys(answers).length && r.run?.id) await supabase.from("plm_agent_runs").update({ result: { ...r.run.result, answers: { ...(plan?.result?.answers || {}), ...answers } } }).eq("id", r.run.id); }
     reloadRuns();
   }, [program.id, check, plan, answers, reloadRuns]);
@@ -182,7 +183,8 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
   const questions = (plan?.result?.questions || []).filter((q) => !(plan?.result?.answers || {})[q.question]);
   const review = (runs || []).filter((r) => r.kind.startsWith("source_") && r.status === "done");
   const working = (runs || []).filter((r) => r.status === "running" && Date.now() - new Date(r.created_at) < STALE_MS && r.kind !== "plan");
-  const failed = (runs || []).filter((r) => r.status === "failed" && r.kind !== "plan" && Date.now() - new Date(r.created_at) < 864e5);
+  const failed = (runs || []).filter((r) => r.status === "failed" && r.kind !== "plan" && r.kind.startsWith("source_") && Date.now() - new Date(r.created_at) < 864e5);
+  const fromReviews = (runs || []).filter((r) => r.kind === "review_insight" && r.status === "done");
 
   const act = async (kind, move) => {
     if (kind === "source_cm" || kind === "source_rm" || kind === "source_packaging") return openFlow(kind);
@@ -214,7 +216,7 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
   const pctDone = check.total ? Math.round((check.done / check.total) * 100) : 0;
   const ringCol = pctDone >= 80 ? "var(--green)" : pctDone >= 40 ? "var(--amber)" : "var(--coral)";
   const headline = plan?.result?.headline || (planning ? "Reading this program's data and planning the next moves…" : check.items.some((x) => x.ok === false) ? `${check.items.filter((x) => x.ok === false).length} things stand between ${STAGE_LABEL[check.stage] || "this stage"} and ${STAGE_LABEL[check.next] || "launch"}.` : "Everything this stage needs is in place.");
-  const needCount = review.length + questions.length;
+  const needCount = review.length + questions.length + fromReviews.length;
 
   return <>
     <style dangerouslySetInnerHTML={{ __html: COPILOT_CSS }} />
@@ -234,13 +236,19 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
     </div>
     {err && <div className="pv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
 
-    {(review.length > 0 || questions.length > 0 || working.length > 0 || failed.length > 0) && <div className="pv-card">
+    {(review.length > 0 || questions.length > 0 || working.length > 0 || failed.length > 0 || fromReviews.length > 0) && <div className="pv-card">
       <div className="pv-h">Needs you<span className="sp" />{working.length > 0 && <span style={{ fontSize: 12, color: "var(--ink3)", fontWeight: 500 }}>{working.length} agent{working.length > 1 ? "s" : ""} working</span>}</div>
       {review.map((r) => <div key={r.id} className="cp-need">
         <Icon name="factory" size={16} style={{ color: "var(--accent)", marginTop: 2 }} />
         <span style={{ flex: 1, minWidth: 0 }}><b>{r.title}: {(r.result?.results || []).length} found</b><div style={{ fontSize: 12.5, color: "var(--ink3)" }}>Finished {ago(r.finished_at)} · every result links to a source{r.result?.dropped_unverified ? ` · ${r.result.dropped_unverified} left out (no source)` : ""}</div></span>
         <button className="hw-btn primary sm" onClick={() => setModal({ kind: "review", run: r })}>Review</button>
         <button className="hw-icb" title="Dismiss" onClick={() => markRun(r, "dismissed")}><Icon name="x" size={14} /></button>
+      </div>)}
+      {fromReviews.map((r) => <div key={r.id} className="cp-need">
+        <Icon name="star" size={16} style={{ color: "var(--accent)", marginTop: 2 }} />
+        <span style={{ flex: 1, minWidth: 0 }}><b>From reviews: {r.result?.title}</b><div style={{ fontSize: 12.5, color: "var(--ink2)", marginTop: 2 }}>{r.result?.insight}</div>{r.result?.brief && <div style={{ fontSize: 12.5, color: "var(--ink3)", marginTop: 4 }}>{r.result.brief}</div>}</span>
+        <button className="hw-btn sm" onClick={() => ask(`Customer reviews point to this opportunity for ${program.name}: ${r.result?.title}. ${r.result?.insight} Brief: ${r.result?.brief || ""} What should we change in the formula, pack or claims, and how would we test it?`, "chemist")}>Ask the chemist</button>
+        <button className="hw-btn primary sm" onClick={() => markRun(r, "reviewed")}>Add to plan</button>
       </div>)}
       {questions.map((q) => <div key={q.question} className="cp-need">
         <Icon name="msg" size={16} style={{ color: "var(--amber)", marginTop: 2 }} />
@@ -441,9 +449,9 @@ function ReviewModal({ program, run, onClose, onDone, go }) {
 
 // ───────── new program from a description ─────────
 const MOVE_LABEL = { benchmark: ["Benchmark competitors", "Done as part of the brief"], draft_formula: ["Draft a starting formula", "Formula agent, creates v0.1 in Helm"], source_cm: ["Find contract manufacturers", "Sourcing agent, result waits for review"], setup_claims: ["Set up the claims to prove", "From the brief"], link_project: ["Create a launch project", "Later, from Timeline"] };
-export function IntakeModal({ onClose, onCreated }) {
+export function IntakeModal({ onClose, onCreated, initialText }) {
   const { orgId, user } = useAuth();
-  const [text, setText] = useState(""); const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
+  const [text, setText] = useState(initialText || ""); const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
   const [b, setB] = useState(null); const [moves, setMoves] = useState(new Set(["draft_formula", "source_cm", "setup_claims"])); const [, setT] = useState(0); const t0 = useRef(null);
   useEffect(() => { if (!busy) return; const t = setInterval(() => setT((x) => x + 1), 1000); return () => clearInterval(t); }, [busy]);
   const draft = async () => {

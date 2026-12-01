@@ -15,6 +15,7 @@ import { renderMarkdown } from "./plmMarkdown";
 import { askAdvisor } from "../lib/rdAdvisor";
 import ProgramWorkspace from "./PLMProgram";
 import { IntakeModal, CopilotBriefing } from "./PLMCopilot";
+import ReviewsView from "./PLMReviews";
 const PrintBatchRecord = lazy(() => import("./PrintBatchRecord"));
 const PLMSourcingTab  = lazy(() => import("./PLMSourcingTab"));
 const PrintFormulaSheet = lazy(() => import("./PrintFormulaSheet"));
@@ -3340,6 +3341,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
   const [runwayMode, setRunwayMode] = useState("programs");
   const [showNew, setShowNew]   = useState(false);
   const [showIntake, setShowIntake] = useState(false);
+  const [intakeText, setIntakeText] = useState("");
   const [search, setSearch]     = useState("");
   const [allSkus, setAllSkus]   = useState([]);
   const [linkCounts, setLinkCounts] = useState({});
@@ -3386,10 +3388,10 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
           <h1>Product lifecycle</h1>
           <div style={{ display:"flex",gap:18,flexWrap:"wrap",flex:1 }}>{stats.map(k=><span key={k.label} className="plm-stat"><b style={k.warn&&k.val?{ color:T.red }:undefined}>{k.val}</b>{k.label}</span>)}</div>
           <button className="hw-btn" onClick={()=>setShowNew(true)}><Icon name="plus" size={15} sw={2.2} />Blank program</button>
-          <button className="hw-btn primary" onClick={()=>setShowIntake(true)}><Icon name="spark" size={15} />New program</button>
+          <button className="hw-btn primary" onClick={()=>{setIntakeText("");setShowIntake(true);}}><Icon name="spark" size={15} />New program</button>
         </div>
         <div className="hw-tabs" style={{ marginTop:8 }}>
-          {[["programs","Programs","list"],["runway","Runway","timeline"],["dashboard","Dashboard","chart"],["library","Library","folder"],["ai","AI agent","zap"]].map(([k,label,icon])=>(
+          {[["programs","Programs","list"],["runway","Runway","timeline"],["dashboard","Dashboard","chart"],["reviews","Reviews","star"],["library","Library","folder"],["ai","AI agent","zap"]].map(([k,label,icon])=>(
             <button key={k} className={"hw-tab"+(view===k?" on":"")} onClick={()=>setView(k)}><Icon name={icon} size={15} />{label}</button>
           ))}
         </div>
@@ -3399,6 +3401,8 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
         <div style={{ flex:1,overflow:"hidden",display:"flex",flexDirection:"column",padding:"0 24px 0 24px",background:T.surface }}>
           <AIAgentTab program={null} />
         </div>
+      ) : view==="reviews" ? (
+        <ReviewsView programs={programs} onOpenProgram={setSelected} onStartProgram={(text)=>{setIntakeText(text);setShowIntake(true);}} />
       ) : view==="library" ? (
         <div style={{ flex:1,overflow:"hidden",display:"flex",flexDirection:"column",background:T.surface }}>
           <PLMLibraryView />
@@ -3459,7 +3463,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
         )}
       </>)}
       {showNew&&<NewProgramModal onClose={()=>setShowNew(false)} onCreated={handleCreated} orgId={orgId} />}
-      {showIntake&&<IntakeModal onClose={()=>setShowIntake(false)} onCreated={p=>{setShowIntake(false);handleCreated(p);}} />}
+      {showIntake&&<IntakeModal initialText={intakeText} onClose={()=>{setShowIntake(false);setIntakeText("");}} onCreated={p=>{setShowIntake(false);setIntakeText("");handleCreated(p);}} />}
     </PlmShell>
   );
 }

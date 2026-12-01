@@ -134,6 +134,31 @@ Research real ingredient options and suppliers with web_search and web_fetch, th
 Read the program (get_program), its formulations (get_formulation), claims and evidence (get_claims) and test results (get_test_results). Screen the ingredients (screen_ingredients). Check any regulatory point that decides a rating with web_search. Then call submit_result once.`,
   stage_readiness: `# Task: stage-gate readiness review
 Read the program (get_program), formulations, test results, open issues, claims and sourcing (get_sourcing). Judge readiness to move from the current stage to the next using what a disciplined stage-gate process expects at that stage (e.g. feasibility needs a target formula and cost estimate; development needs lab-scale formulas meeting performance targets and initial stability; validation needs production-scale runs, final QC, claims substantiated and regulatory sign-off). Base every checklist status on evidence from the tools; if there's no evidence, mark it not_started. Then call submit_result once.`,
+  review_suggest: `# Task: list the products worth tracking in a category
+Search for the leading and fastest-growing products in the category named in the question, in the US unless told otherwise: the big brands and the eco/challenger brands. For each, find a real listing page (Amazon, Walmart, Target or the brand's own site) and read what it publishes. Then call submit_result once.
+- Only products with a page from this conversation; url = that page. rating and review_count only as the page shows them.
+- 6-12 products, most relevant first. Skip any the question says are already tracked.`,
+  review_research: `# Task: research what customers say about one product
+Find this product's reviews and ratings: its retailer listings (Amazon, Walmart, Target, the brand's site), plus Reddit threads, review blogs and comparison articles. Open the pages; use what they actually show. Then call submit_result once.
+- listings: each retailer page found, with the rating and review count it shows.
+- excerpts: 10-25 short verbatim quotes from individual customer reviews or posts (each under 40 words), with the star rating if shown and the page url. Mix positive and negative in proportion to what you read; include the specific complaints.
+- themes: the recurring praise and complaints you saw, with a rough share (how often it came up).
+- Only facts from pages opened or found in this conversation.`,
+  review_analyze: `# Task: read a product's reviews and say what they mean for product development
+The question holds the product and its reviews (rating, source, text). No web needed. Call submit_result once with:
+- summary: 2-3 sentences: what customers love, what lets them down, and the single biggest fix.
+- attributes: score each attribute customers actually talk about, 1-5 (5 = clearly delighted), with mention_share (0-100, share of reviews that mention it) and one-line evidence. Use these keys only: cleaning, stain_removal, dissolving, residue, scent, skin_sensitivity, fabric_care, ease_of_use, packaging, value, eco, consistency, subscription_shipping.
+- complaints and praise: themes ranked by how often they come up (share 0-100), each with 1-3 verbatim quotes from the reviews given.
+- unmet_needs: what customers wish the product did, said or implied; these drive new products and iterations.
+- language: phrases customers use (their words, not marketing), useful for claims and copy.
+- product_ideas: 1-4 concrete changes to formula, format, pack or claim, each tied to evidence; as a detergent chemist, say what would actually fix it.
+Use only the reviews given. Shares are estimates from them.`,
+  review_opps: `# Task: find product opportunities in a category from review read-outs
+The question holds every tracked product in one category: ours (marked OURS) and competitors', each with its scores, complaints, praise, unmet needs and ideas. Call submit_result once with:
+- summary: 2-3 sentences on where the category is underserved and where Earth Breeze stands.
+- matrix: one row per attribute that matters in this category, with each product's score (by product id, null if not discussed) and a short note on who wins and why.
+- opportunities: 3-8, most valuable first. type: new_product | iterate | claim | packaging | price | positioning. Each: title, insight (the customer problem, with numbers from the read-outs), evidence (product name + quote), size high|medium|low with a reason, target_product_ids (ours to iterate, or competitors' weak spots to attack), and brief: a 2-4 sentence product brief ready to start a program or to hand to the formula team.
+Ground every opportunity in the read-outs given; say so when evidence is thin.`,
   copilot_plan: `# Task: plan the program's next moves (you are the program's copilot)
 Read the program (get_program), then whatever decides the plan: formulations and their analysis, sourcing (get_sourcing), claims (get_claims), test results, experiments. A gate checklist computed from Helm data is in the context; trust it for what exists.
 Then call submit_result once with:
