@@ -72,3 +72,20 @@ test('bazaarvoice: keeps quality/value, recommend, incentivised and collection, 
   const line = sampleReviews([{ ...r }])[0];
   assert.ok(line.includes('asked') && line.includes('quality 5') && line.includes('value 4'), line);
 });
+
+test('gorgias: waits out 429s and stops quietly when out of time', async () => {
+  process.env.GORGIAS_MIN_GAP_MS = '1';
+  delete require.cache[require.resolve('../src/lib/gorgias-sync')];
+  const { walk } = require('../src/lib/gorgias-sync')._internal;
+  const cfg = { base: 'https://x.gorgias.com/api', auth: 'Basic x' };
+  const hdr = (h) => ({ get: (k) => h[k.toLowerCase()] ?? null });
+  let n = 0;
+  const fetchImpl = async () => { n++; if (n === 1) return { ok: false, status: 429, headers: hdr({ 'retry-after': '0' }) };
+    return { ok: true, status: 200, headers: hdr({ 'x-gorgias-account-api-call-limit': '5/40' }), json: async () => ({ data: [{ id: 1, created_datetime: '2026-11-01' }], meta: { next_cursor: null } }) }; };
+  const seen = [];
+  const r = await walk(cfg, 'messages', { cursor: null, stopAt: null, deadline: Date.now() + 10000, fetchImpl, onPage: async (it) => seen.push(...it) });
+  assert.equal(r.done, true); assert.equal(seen.length, 1); assert.equal(n, 2);
+  // Always limited, short deadline: no throw, just not done.
+  const r2 = await walk(cfg, 'messages', { cursor: 'c', stopAt: null, deadline: Date.now() + 500, fetchImpl: async () => ({ ok: false, status: 429, headers: hdr({ 'retry-after': '20' }) }), onPage: async () => {} });
+  assert.equal(r2.done, false); assert.equal(r2.cursor, 'c');
+});

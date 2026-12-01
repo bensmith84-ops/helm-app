@@ -146,14 +146,14 @@ function SupportStrip({ orgId, cat, hasOurs, onAddOurs, onSynced }) {
     return () => { alive = false; };
   }, [orgId, tick]);
   if (state === undefined) return null;
-  if (!state) return <div className="rv-sup muted"><Icon name="inbox" size={14} /><span><b>Support tickets</b> · Gorgias isn't connected yet. Once it is, product feedback from tickets lands on our cards here.</span></div>;
-  const r = state.last_result || {}; const here = sum.find((x) => x.category === cat);
-  const total = sum.reduce((a, x) => a + x.feedback_n, 0);
   const sync = async () => {
     setBusy(true); setMsg(null);
     const out = await callReviews({ action: "support_sync" });
     setBusy(false); setMsg(out.success ? (out.running ? "A sync is already running." : null) : out.error); setTick((t) => t + 1); onSynced?.();
   };
+  if (!state) return <div className="rv-sup muted"><Icon name="inbox" size={14} /><span><b>Support tickets</b> · Not synced yet. Once Gorgias is connected, product feedback from tickets lands on our cards here.{msg && <span style={{ color: "var(--coral)" }}> {msg}</span>}</span><button className="hw-btn" disabled={busy} onClick={sync}>{busy ? "Syncing…" : "Sync now"}</button></div>;
+  const r = state.last_result || {}; const here = sum.find((x) => x.category === cat);
+  const total = sum.reduce((a, x) => a + x.feedback_n, 0);
   return <div className="rv-sup">
     <Icon name="inbox" size={14} />
     <div style={{ flex: 1, minWidth: 0 }}>
@@ -166,6 +166,7 @@ function SupportStrip({ orgId, cat, hasOurs, onAddOurs, onSynced }) {
         {!hasOurs && <>{" "}— <button className="rv-link" onClick={onAddOurs}>add our product</button> to see them on a card.</>}</div>
         : total ? <div style={{ color: "var(--ink3)" }}>None about {CAT_LABEL[cat].toLowerCase()} yet.</div> : null}
       {(msg || r.error) && <div style={{ color: "var(--coral)" }}>{msg || r.error}</div>}
+      {!msg && !r.error && r.rate_limited && <div style={{ color: "var(--ink3)" }}>Gorgias was busy, so this run read less. The next run carries on.</div>}
     </div>
     <button className="hw-btn" disabled={busy} onClick={sync}>{busy ? "Syncing…" : "Sync now"}</button>
   </div>;
