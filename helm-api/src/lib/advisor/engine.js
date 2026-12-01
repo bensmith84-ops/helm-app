@@ -35,7 +35,8 @@ function restClient({ base, headers, fetchImpl = fetch }) {
     // PostgREST bulk inserts need every row to carry the same keys; fill gaps with null.
     insertMany: (table, rows) => call('POST', `/${table}`, { body: sameKeys(rows), prefer: 'return=representation' }),
     // Insert, skipping rows that hit the given unique key (PostgREST ignore-duplicates).
-    upsertMany: (table, rows, onConflict) => call('POST', `/${table}?on_conflict=${onConflict}`, { body: sameKeys(rows), prefer: 'resolution=ignore-duplicates,return=representation' }),
+    // Default keeps existing rows as they are; { merge: true } updates them.
+    upsertMany: (table, rows, onConflict, { merge = false } = {}) => call('POST', `/${table}?on_conflict=${onConflict}`, { body: sameKeys(rows), prefer: `resolution=${merge ? 'merge' : 'ignore'}-duplicates,return=representation` }),
     // PATCH rows matching a PostgREST filter, e.g. update('plm_agent_runs', `id=eq.${id}`, {...}).
     update: (table, filter, patch) => call('PATCH', `/${table}?${filter}`, { body: patch, prefer: 'return=representation' }),
   };

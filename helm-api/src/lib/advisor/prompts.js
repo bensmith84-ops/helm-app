@@ -152,6 +152,7 @@ The question holds the product and its reviews (rating, source, text). No web ne
 - unmet_needs: what customers wish the product did, said or implied; these drive new products and iterations.
 - language: phrases customers use (their words, not marketing), useful for claims and copy.
 - product_ideas: 1-4 concrete changes to formula, format, pack or claim, each tied to evidence; as a detergent chemist, say what would actually fix it.
+Review tags: 'asked' = the customer was emailed and asked to review (these lean positive); 'incentivised' = given something for the review (count it for less); 'would not recommend' = the customer said so; 'quality N' and 'value N' are the customer's own 1-5 scores, use them for the quality and value attributes.
 Lines marked [support ticket] are product feedback from customer-support tickets (no star rating). Tickets lean negative by nature: use them for what goes wrong and how customers describe it, but compute shares from the reviews where there are any, and say when a theme comes mostly from support tickets.
 Use only the reviews given. Shares are estimates from them.`,
   review_opps: `# Task: find product opportunities in a category from review read-outs

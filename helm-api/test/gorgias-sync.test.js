@@ -59,3 +59,16 @@ test('reviews: support tickets get their own share of the read-out sample', () =
   const only = sampleReviews(rows.filter((r) => r.source === 'cx'));
   assert.equal(only.length, 200);
 });
+
+test('bazaarvoice: keeps quality/value, recommend, incentivised and collection, never reviewer details', () => {
+  const { bvRow, sampleReviews } = require('../src/routes/plm-reviews')._internal;
+  const r = bvRow({ Id: '415913370', ProductId: '10235446722797', Rating: 5, Title: 'Wonderful product!', ReviewText: 'All stains were gone.', SubmissionTime: '2026-10-24T22:24:23.000+00:00',
+    CampaignId: 'BV_PIE_MPR', IsRecommended: true, IsSyndicated: false, UserNickname: 'Someone', UserLocation: 'Somewhere',
+    ContextDataValues: { Age: { Value: '65orOver' }, Gender: { Value: 'Female' }, IncentivizedReview: { Value: 'False' } },
+    SecondaryRatings: { Value: { Value: 4 }, Quality: { Value: 5 } }, Badges: {} });
+  assert.deepEqual(r.meta, { quality: 5, value: 4, recommended: true, incentivized: false, solicited: true, campaign: 'BV_PIE_MPR' });
+  assert.equal(r.reviewed_at, '2026-10-24'); assert.equal(r.external_id, '415913370');
+  assert.ok(!/Someone|Somewhere|Female|65or/.test(JSON.stringify(r)));
+  const line = sampleReviews([{ ...r }])[0];
+  assert.ok(line.includes('asked') && line.includes('quality 5') && line.includes('value 4'), line);
+});

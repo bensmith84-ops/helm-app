@@ -58,12 +58,31 @@ function sampleReviews(rows) {
   const out = [...low.slice(0, lowN), ...cx.slice(0, cxN), ...rest.slice(0, Math.max(0, 300 - lowN - cxN))];
   let budget = 70000; const lines = [];
   for (const r of out) {
-    const line = r.source === 'cx' ? `- [support ticket${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 60)}: ${clip(r.body, 500)}` : `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
+    const m = r.meta || {};
+    const tags = [m.solicited ? 'asked' : null, m.incentivized ? 'incentivised' : null, m.recommended === false ? 'would not recommend' : null, m.quality != null ? `quality ${m.quality}` : null, m.value != null ? `value ${m.value}` : null].filter(Boolean).join(', ');
+    const line = r.source === 'cx' ? `- [support ticket${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 60)}: ${clip(r.body, 500)}` : `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}${tags ? ' · ' + tags : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
     if ((budget -= line.length) < 0) break;
     lines.push(line);
   }
   return lines;
 }
+
+// Bazaarvoice review -> extra fields worth keeping (no reviewer details).
+function bvMeta(x) {
+  const sec = x.SecondaryRatings || {};
+  const ctx = x.ContextDataValues || {};
+  const inc = ctx.IncentivizedReview?.Value ?? (x.Badges?.incentivizedReview ? 'True' : null);
+  const campaign = x.CampaignId || null;
+  const meta = {
+    quality: sec.Quality?.Value ?? null, value: sec.Value?.Value ?? null,
+    recommended: typeof x.IsRecommended === 'boolean' ? x.IsRecommended : null,
+    incentivized: inc == null ? null : String(inc).toLowerCase() === 'true',
+    solicited: campaign ? /^BV_PIE|SAMPL/i.test(campaign) : null,
+    campaign, syndicated: x.IsSyndicated === true ? true : null,
+  };
+  return Object.fromEntries(Object.entries(meta).filter(([, v]) => v != null));
+}
+const bvRow = (x) => ({ source: 'bazaarvoice', external_id: String(x.Id), rating: x.Rating ?? null, title: x.Title || null, body: x.ReviewText || null, reviewed_at: (x.SubmissionTime || '').slice(0, 10) || null, verified: x.Badges?.verifiedPurchaser ? true : null, url: null, meta: bvMeta(x) });
 
 async function bazaarvoiceReviews(product, fetchImpl) {
   const key = (process.env.BAZAARVOICE_PASSKEY || '').trim();
@@ -76,7 +95,7 @@ async function bazaarvoiceReviews(product, fetchImpl) {
     const r = await fetchImpl(u); const j = await r.json();
     if (j.HasErrors) throw new Error('Bazaarvoice: ' + (j.Errors || []).map((x) => x.Message).join('; '));
     const res = j.Results || [];
-    out.push(...res.map((x) => ({ source: 'bazaarvoice', external_id: String(x.Id), rating: x.Rating ?? null, title: x.Title || null, body: x.ReviewText || null, reviewed_at: (x.SubmissionTime || '').slice(0, 10) || null, verified: x.Badges?.verifiedPurchaser ? true : null, url: null })));
+    out.push(...res.map(bvRow));
     if (res.length < 100 || out.length >= (j.TotalResults || 0)) break;
   }
   return out;
@@ -111,11 +130,13 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       // Bazaarvoice: no AI, just a sync.
       if (action === 'bv_sync') {
         const rows = await bazaarvoiceReviews(product, fetchImpl);
+        const had = new Set(((await db.get(`/plm_reviews?product_id=eq.${product.id}&source=eq.bazaarvoice&select=external_id&limit=10000`)) || []).map((r) => r.external_id));
         let saved = 0;
         for (let i = 0; i < rows.length; i += 500) {
           const chunk = rows.slice(i, i + 500).map((r) => ({ ...r, org_id: who.orgId, product_id: product.id }));
-          const d = await db.upsertMany('plm_reviews', chunk, 'product_id,source,external_id');
-          saved += Array.isArray(d) ? d.length : 0;
+          // Re-syncs fill in the extra fields on reviews already stored.
+          const d = await db.upsertMany('plm_reviews', chunk, 'product_id,source,external_id', { merge: true });
+          saved += Array.isArray(d) ? d.filter((r) => !had.has(r.external_id)).length : 0;
         }
         return res.json({ success: true, fetched: rows.length, saved });
       }
@@ -147,7 +168,7 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         await db.update('plm_review_products', `id=eq.${product.id}`, { listings: merged, researched_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...(cnt ? { published_count: cnt, published_rating: Math.round((rated.reduce((a, l) => a + Number(l.rating) * Number(l.review_count), 0) / cnt) * 100) / 100 } : {}) });
         result = { listings, excerpts_saved: excerpts.length, themes: r.themes || [], notes: r.notes || null };
       } else if (action === 'analyze') {
-        const rows = await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at&order=reviewed_at.desc.nullslast&limit=2000`);
+        const rows = await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta&order=reviewed_at.desc.nullslast&limit=2000`);
         if (!rows?.length) throw new Error('No reviews stored for this product yet. Research it, upload a CSV or wait for support tickets to sync first.');
         const lines = sampleReviews(rows);
         run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${rows.length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
@@ -175,4 +196,4 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
   });
 };
 
-module.exports._internal = { SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY };
+module.exports._internal = { SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY, bvMeta, bvRow };
