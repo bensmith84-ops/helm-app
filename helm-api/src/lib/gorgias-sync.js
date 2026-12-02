@@ -29,6 +29,14 @@ function config() {
 }
 
 // Strip contact details and anything that looks like a card or account number.
+// Postgres jsonb refuses NUL characters and half an emoji (a lone surrogate, which a
+// cut at a fixed length can leave), so clean every string we store.
+function safe(t, max) {
+  let v = String(t || '').replace(/\u0000/g, '');
+  if (max && v.length > max) v = v.slice(0, max);
+  return v.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
+}
+
 function redact(t) {
   return String(t || '')
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
@@ -100,7 +108,7 @@ async function saveMessages(pool, orgId, items) {
   const byTicket = new Map();
   for (const m of items) {
     if (m.from_agent || !m.ticket_id) continue;
-    const text = redact(m.stripped_text || m.body_text || '').slice(0, 800);
+    const text = safe(redact(m.stripped_text || m.body_text || ''), 800);
     if (!text) continue;
     const t = byTicket.get(m.ticket_id) || { ticket_id: m.ticket_id, at: m.created_datetime, channel: m.channel || null, msgs: [] };
     if (m.created_datetime < t.at) t.at = m.created_datetime;
@@ -124,7 +132,7 @@ async function saveMessages(pool, orgId, items) {
 
 async function saveSurveys(pool, orgId, items) {
   const rows = items.filter((s) => s.ticket_id && s.score != null)
-    .map((s) => ({ ticket_id: s.ticket_id, at: s.scored_datetime || s.created_datetime, score: s.score, comment: redact(s.body_text || '').slice(0, 800) || null }));
+    .map((s) => ({ ticket_id: s.ticket_id, at: s.scored_datetime || s.created_datetime, score: s.score, comment: safe(redact(s.body_text || ''), 800) || null }));
   const uniq = [...new Map(rows.map((r) => [r.ticket_id, r])).values()];
   if (!uniq.length) return 0;
   await pool.query(
@@ -216,9 +224,9 @@ async function classifyPending(pool, orgId, { client, deadline, maxTickets }) {
         if (!x) { results.push({ ticket_id: t.ticket_id, error: true }); return; }
         const fb = !!x.product_feedback;
         results.push({ ticket_id: t.ticket_id, product_feedback: fb,
-          category: fb && CATS.includes(x.category) ? x.category : null, product: fb ? (x.product || '').slice(0, 120) || null : null,
+          category: fb && CATS.includes(x.category) ? x.category : null, product: fb ? safe(x.product, 120) || null : null,
           issue: fb && ISSUES.includes(x.issue) ? x.issue : (fb ? 'other' : null), sentiment: fb ? x.sentiment || null : null,
-          summary: fb ? redact(x.summary || '').slice(0, 300) || null : null, quote: fb ? redact(x.quote || '').slice(0, 300) || null : null });
+          summary: fb ? safe(redact(x.summary || ''), 300) || null : null, quote: fb ? safe(redact(x.quote || ''), 300) || null : null });
       });
     }
     await pool.query(
@@ -333,4 +341,4 @@ async function syncGorgias({ pool, orgId, budgetMs = 600000, maxTickets = 600, f
   return result;
 }
 
-module.exports = { syncGorgias, _internal: { redact, config, walk, saveMessages, ticketText, classifyPrompt, CATS, ISSUES } };
+module.exports = { syncGorgias, _internal: { redact, safe, config, walk, saveMessages, ticketText, classifyPrompt, CATS, ISSUES } };

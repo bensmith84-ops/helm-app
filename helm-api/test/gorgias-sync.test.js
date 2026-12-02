@@ -89,3 +89,11 @@ test('gorgias: waits out 429s and stops quietly when out of time', async () => {
   const r2 = await walk(cfg, 'messages', { cursor: 'c', stopAt: null, deadline: Date.now() + 500, fetchImpl: async () => ({ ok: false, status: 429, headers: hdr({ 'retry-after': '20' }) }), onPage: async () => {} });
   assert.equal(r2.done, false); assert.equal(r2.cursor, 'c');
 });
+
+test('gorgias: text is cleaned of NULs and half emoji so jsonb accepts it', () => {
+  const { safe } = require('../src/lib/gorgias-sync')._internal;
+  const cut = safe('😀'.repeat(500), 801);
+  assert.ok(!/[\ud800-\udbff]$/.test(cut)); assert.equal(cut.length, 800);
+  assert.equal(safe('a\u0000b'), 'ab');
+  assert.equal(safe('x\udc00y'), 'xy');
+});
