@@ -1,0 +1,831 @@
+{
+ "report": {
+  "title": "Laundry Stain Removal Testing Using ASTM D4265-14",
+  "lab": "Tandell Research Ltd.",
+  "lab_project_id": "13626653641",
+  "report_type": "stain_removal",
+  "standard": "ASTM D4265-14 (modified)",
+  "tested_on": "2026-11-26",
+  "reported_on": "2026-12-01",
+  "conditions": {
+   "washer": "Whirlpool HE Front Load Washer (WFW560CHW4)",
+   "dryer": "Whirlpool HE Dryer, timed dry 40 min, high heat",
+   "wash_setting": "Normal, 52 min, fast spin, light soil load",
+   "temperature": "Cold (17\u00b11\u00b0C)",
+   "temperature_c": 17,
+   "water_hardness": "150 ppm \u00b1 15 ppm",
+   "wash_cycles": 1,
+   "ballast": "4 \u00d7 100% cotton, 4 \u00d7 50/50 poly-cotton",
+   "instrument": "Mach5+ Multispectral Colorimeter"
+  },
+  "summary": "Earth Breeze Laundry Sheets V-24 and A+H Power Sheets Plus Oxi on 19 stains on cotton in a cold HE wash. V-24 scored a higher total SRI (494.7 vs 444.9), with big wins on rice starch and corn starch; redeposition was similar (\u0394E 0.41 vs 0.36)."
+ },
+ "samples": [
+  {
+   "name": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "lab_code": "26-T0175",
+   "lot": "JY52391",
+   "dose": "Full sheet (5.99 g, 178\u00d7133 mm)",
+   "received_on": "2026-02-06",
+   "is_ours": false,
+   "brand": "Arm & Hammer",
+   "product_name": "Power Sheets Plus Oxi, Clean Cotton Scent",
+   "version_label": null,
+   "category": "laundry_sheets"
+  },
+  {
+   "name": "Laundry Sheets V-24",
+   "lab_code": "26-T1429",
+   "lot": "KYPRL26322",
+   "dose": "Full sheet (4.86 g, 137\u00d7107 mm)",
+   "received_on": "2026-11-23",
+   "is_ours": true,
+   "brand": "Earth Breeze",
+   "product_name": "Laundry Sheets",
+   "version_label": "V-24",
+   "category": "laundry_sheets"
+  }
+ ],
+ "results": [
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blackcurrant juice, aged",
+   "cycle": 1,
+   "value": 53.44,
+   "std_dev": 1.82
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blackcurrant juice, aged",
+   "cycle": 1,
+   "value": 30.86,
+   "std_dev": 1.77
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, aged",
+   "cycle": 1,
+   "value": 11.15,
+   "std_dev": 3.63
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, aged",
+   "cycle": 1,
+   "value": 6.75,
+   "std_dev": 1.58
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, Milk, Ink (BMI)",
+   "cycle": 1,
+   "value": 8.41,
+   "std_dev": 2.55
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, Milk, Ink (BMI)",
+   "cycle": 1,
+   "value": 5.0,
+   "std_dev": 1.07
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Cocoa, aged",
+   "cycle": 1,
+   "value": 16.45,
+   "std_dev": 2.9
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Cocoa, aged",
+   "cycle": 1,
+   "value": 5.75,
+   "std_dev": 0.88
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Coffee for bleach",
+   "cycle": 1,
+   "value": 3.87,
+   "std_dev": 1.29
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Coffee for bleach",
+   "cycle": 1,
+   "value": 0.93,
+   "std_dev": 0.22
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Corn starch, colored",
+   "cycle": 1,
+   "value": 20.25,
+   "std_dev": 1.46
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Corn starch, colored",
+   "cycle": 1,
+   "value": 13.37,
+   "std_dev": 0.61
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Egg yolk with carbon black, aged",
+   "cycle": 1,
+   "value": 17.78,
+   "std_dev": 2.95
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Egg yolk with carbon black, aged",
+   "cycle": 1,
+   "value": 8.72,
+   "std_dev": 1.35
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Fluid make-up",
+   "cycle": 1,
+   "value": 22.08,
+   "std_dev": 4.18
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Fluid make-up",
+   "cycle": 1,
+   "value": 7.11,
+   "std_dev": 1.24
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Grass, extract",
+   "cycle": 1,
+   "value": 21.38,
+   "std_dev": 3.39
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Grass, extract",
+   "cycle": 1,
+   "value": 6.95,
+   "std_dev": 0.88
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "High discriminative sebum BEY with pigment",
+   "cycle": 1,
+   "value": 32.73,
+   "std_dev": 4.4
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "High discriminative sebum BEY with pigment",
+   "cycle": 1,
+   "value": 8.1,
+   "std_dev": 0.98
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Lipstick, diluted, red",
+   "cycle": 1,
+   "value": 26.62,
+   "std_dev": 0.62
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Lipstick, diluted, red",
+   "cycle": 1,
+   "value": 24.92,
+   "std_dev": 0.51
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Locust bean gum with pigment",
+   "cycle": 1,
+   "value": 23.81,
+   "std_dev": 3.47
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Locust bean gum with pigment",
+   "cycle": 1,
+   "value": 6.6,
+   "std_dev": 0.86
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Oatmeal, colored with chocolate, aged",
+   "cycle": 1,
+   "value": 32.34,
+   "std_dev": 5.65
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Oatmeal, colored with chocolate, aged",
+   "cycle": 1,
+   "value": 11.56,
+   "std_dev": 1.91
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Olive oil with carbon black, with thickening agent",
+   "cycle": 1,
+   "value": 43.93,
+   "std_dev": 5.74
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Olive oil with carbon black, with thickening agent",
+   "cycle": 1,
+   "value": 17.05,
+   "std_dev": 2.02
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Pigment, Oil, Milk (POM)",
+   "cycle": 1,
+   "value": 11.38,
+   "std_dev": 2.44
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Pigment, Oil, Milk (POM)",
+   "cycle": 1,
+   "value": 2.81,
+   "std_dev": 0.55
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Rice starch, colored",
+   "cycle": 1,
+   "value": 25.23,
+   "std_dev": 2.02
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Rice starch, colored",
+   "cycle": 1,
+   "value": 15.25,
+   "std_dev": 1.02
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Salad dressing with natural black",
+   "cycle": 1,
+   "value": 20.98,
+   "std_dev": 3.48
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Salad dressing with natural black",
+   "cycle": 1,
+   "value": 4.33,
+   "std_dev": 0.64
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Tea for bleach (low temperatures)",
+   "cycle": 1,
+   "value": 0.51,
+   "std_dev": 2.05
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Tea for bleach (low temperatures)",
+   "cycle": 1,
+   "value": 0.64,
+   "std_dev": 0.27
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Wine",
+   "cycle": 1,
+   "value": 52.59,
+   "std_dev": 0.75
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Wine",
+   "cycle": 1,
+   "value": 13.94,
+   "std_dev": 0.24
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blackcurrant juice, aged",
+   "cycle": 1,
+   "value": 52.89,
+   "std_dev": 0.6
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blackcurrant juice, aged",
+   "cycle": 1,
+   "value": 30.3,
+   "std_dev": 0.75
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, aged",
+   "cycle": 1,
+   "value": 8.56,
+   "std_dev": 1.71
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, aged",
+   "cycle": 1,
+   "value": 5.03,
+   "std_dev": 0.67
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, Milk, Ink (BMI)",
+   "cycle": 1,
+   "value": 8.12,
+   "std_dev": 2.19
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Blood, Milk, Ink (BMI)",
+   "cycle": 1,
+   "value": 4.72,
+   "std_dev": 0.92
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Cocoa, aged",
+   "cycle": 1,
+   "value": 17.74,
+   "std_dev": 4.59
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Cocoa, aged",
+   "cycle": 1,
+   "value": 6.12,
+   "std_dev": 1.23
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Coffee for bleach",
+   "cycle": 1,
+   "value": 2.18,
+   "std_dev": 1.09
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Coffee for bleach",
+   "cycle": 1,
+   "value": 0.56,
+   "std_dev": 0.22
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Corn starch, colored",
+   "cycle": 1,
+   "value": 39.73,
+   "std_dev": 1.31
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Corn starch, colored",
+   "cycle": 1,
+   "value": 23.79,
+   "std_dev": 0.63
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Egg yolk with carbon black, aged",
+   "cycle": 1,
+   "value": 15.73,
+   "std_dev": 2.05
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Egg yolk with carbon black, aged",
+   "cycle": 1,
+   "value": 7.74,
+   "std_dev": 0.94
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Fluid make-up",
+   "cycle": 1,
+   "value": 20.87,
+   "std_dev": 3.27
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Fluid make-up",
+   "cycle": 1,
+   "value": 6.75,
+   "std_dev": 0.94
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Grass, extract",
+   "cycle": 1,
+   "value": 22.41,
+   "std_dev": 1.16
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Grass, extract",
+   "cycle": 1,
+   "value": 7.16,
+   "std_dev": 0.25
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "High discriminative sebum BEY with pigment",
+   "cycle": 1,
+   "value": 32.65,
+   "std_dev": 4.24
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "High discriminative sebum BEY with pigment",
+   "cycle": 1,
+   "value": 8.13,
+   "std_dev": 1.0
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Lipstick, diluted, red",
+   "cycle": 1,
+   "value": 27.78,
+   "std_dev": 1.09
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Lipstick, diluted, red",
+   "cycle": 1,
+   "value": 26.29,
+   "std_dev": 0.54
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Locust bean gum with pigment",
+   "cycle": 1,
+   "value": 30.91,
+   "std_dev": 3.89
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Locust bean gum with pigment",
+   "cycle": 1,
+   "value": 8.33,
+   "std_dev": 0.9
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Oatmeal, colored with chocolate, aged",
+   "cycle": 1,
+   "value": 30.55,
+   "std_dev": 3.71
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Oatmeal, colored with chocolate, aged",
+   "cycle": 1,
+   "value": 10.88,
+   "std_dev": 1.1
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Olive oil with carbon black, with thickening agent",
+   "cycle": 1,
+   "value": 45.11,
+   "std_dev": 3.68
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Olive oil with carbon black, with thickening agent",
+   "cycle": 1,
+   "value": 17.66,
+   "std_dev": 1.34
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Pigment, Oil, Milk (POM)",
+   "cycle": 1,
+   "value": 10.74,
+   "std_dev": 2.49
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Pigment, Oil, Milk (POM)",
+   "cycle": 1,
+   "value": 2.69,
+   "std_dev": 0.52
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Rice starch, colored",
+   "cycle": 1,
+   "value": 51.7,
+   "std_dev": 1.25
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Rice starch, colored",
+   "cycle": 1,
+   "value": 28.84,
+   "std_dev": 0.62
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Salad dressing with natural black",
+   "cycle": 1,
+   "value": 25.54,
+   "std_dev": 4.52
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Salad dressing with natural black",
+   "cycle": 1,
+   "value": 5.24,
+   "std_dev": 0.78
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Tea for bleach (low temperatures)",
+   "cycle": 1,
+   "value": 0.79,
+   "std_dev": 0.81
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Tea for bleach (low temperatures)",
+   "cycle": 1,
+   "value": 0.48,
+   "std_dev": 0.29
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "sri",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Wine",
+   "cycle": 1,
+   "value": 50.69,
+   "std_dev": 0.99
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "stain_delta_e",
+   "fabric": "cotton",
+   "substrate": "CFT Stain Monitor, Cotton",
+   "stain": "Wine",
+   "cycle": 1,
+   "value": 13.56,
+   "std_dev": 0.17
+  },
+  {
+   "sample": "A+H Power Sheets Plus Oxi, Clean Cotton Scent",
+   "metric": "redeposition_delta_e",
+   "fabric": "cotton",
+   "substrate": "CN-11 White Cotton Tracer",
+   "stain": null,
+   "cycle": 1,
+   "value": 0.36,
+   "std_dev": null
+  },
+  {
+   "sample": "Laundry Sheets V-24",
+   "metric": "redeposition_delta_e",
+   "fabric": "cotton",
+   "substrate": "CN-11 White Cotton Tracer",
+   "stain": null,
+   "cycle": 1,
+   "value": 0.41,
+   "std_dev": null
+  }
+ ]
+}

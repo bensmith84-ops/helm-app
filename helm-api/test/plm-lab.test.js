@@ -1,0 +1,46 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { clean, systemPrompt } = require('../src/routes/plm-lab')._internal;
+const stain = require('./fixtures/lab-stain.json');
+const grey = require('./fixtures/lab-greying.json');
+
+const programs = [{ id: 'p-sheets', name: 'Laundry Sheets', category: 'laundry_sheets' }];
+const products = [{ id: 'c-ah', name: 'Power Sheets Plus Oxi', brand: 'Arm & Hammer', category: 'laundry_sheets', is_ours: false }];
+
+test('lab: stain-removal report keeps every SRI and Delta E per stain', () => {
+  const out = clean({ ...stain, samples: stain.samples.map((s) => (s.is_ours ? { ...s, match_program_id: 'p-sheets', match_confidence: 0.9 } : { ...s, match_product_id: 'c-ah', match_confidence: 0.95 })) }, programs, products);
+  assert.equal(out.report.report_type, 'stain_removal');
+  assert.equal(out.samples.length, 2);
+  const ours = out.samples.find((s) => s.is_ours); const them = out.samples.find((s) => !s.is_ours);
+  assert.equal(ours.program_id, 'p-sheets'); assert.equal(ours.version_label, 'V-24'); assert.equal(them.product_id, 'c-ah');
+  const sri = out.results.filter((r) => r.metric === 'sri' && r.sample === ours.key);
+  assert.equal(sri.length, 19);
+  assert.ok(Math.abs(sri.reduce((a, r) => a + r.value, 0) - 494.69) < 0.02);
+  assert.equal(out.results.filter((r) => r.metric === 'redeposition_delta_e').length, 2);
+  assert.equal(out.dropped, 0);
+});
+
+test('lab: greying report keeps whiteness by fabric and cycle', () => {
+  const out = clean(grey, programs, products);
+  const v = out.samples.find((s) => s.is_ours);
+  const poly = out.results.filter((r) => r.sample === v.key && r.metric === 'wi' && r.fabric === 'polyester').sort((a, b) => a.cycle - b.cycle);
+  assert.deepEqual(poly.map((r) => [r.cycle, r.value]), [[0, 73.4], [1, 69.4], [3, 67], [5, 65.2]]);
+  assert.equal(out.results.filter((r) => r.metric === 'wi_delta').length, 18);
+});
+
+test('lab: drops matches to ids that were not offered, results for unknown samples, and bad metrics', () => {
+  const out = clean({
+    report: { title: 'x', report_type: 'nonsense', tested_on: 'Nov 26' },
+    samples: [{ name: 'A', is_ours: false, match_product_id: 'made-up' }, { name: 'B', is_ours: false, match_program_id: 'p-sheets' }],
+    results: [{ sample: 'A', metric: 'sri', value: 10 }, { sample: 'Z', metric: 'sri', value: 1 }, { sample: 'a', metric: 'bogus', value: 1 }, { sample: 'A', metric: 'wi', value: 'n/a' }],
+  }, programs, products);
+  assert.equal(out.report.report_type, 'other'); assert.equal(out.report.tested_on, null);
+  assert.equal(out.samples[0].product_id, null);
+  assert.equal(out.samples[1].program_id, null, 'competitors never link to our programs');
+  assert.equal(out.results.length, 1); assert.equal(out.dropped, 3);
+});
+
+test('lab: prompt lists the candidates to match against', () => {
+  const p = systemPrompt(programs, products);
+  assert.ok(p.includes('p-sheets = Laundry Sheets') && p.includes('c-ah = Arm & Hammer Power Sheets Plus Oxi'));
+});

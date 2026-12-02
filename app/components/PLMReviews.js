@@ -8,6 +8,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { callReviews, getSupportHookInfo } from "../lib/rdAdvisor";
 import { Icon, Chip, Modal, Seg } from "./work/ui";
+import { LabProductPanel } from "./PLMLab";
 
 export const REVIEW_CATS = [
   ["laundry_sheets", "Laundry sheets"], ["dish_tabs", "Dish tabs"], ["stain_remover", "Stain remover"],
@@ -436,7 +437,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
     <button className="hw-btn primary" disabled={working || !st?.n} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
   </>}>
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
-      <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `Reviews${st?.n ? ` (${st.n})` : ""}`], ["settings", "Details"]]} onChange={setTab} />
+      <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `Reviews${st?.n ? ` (${st.n})` : ""}`], ["lab", "Lab"], ["settings", "Details"]]} onChange={setTab} />
       {p.is_ours && <Chip t="teal">Ours</Chip>}{prog && <button className="hw-btn ghost sm" onClick={() => onOpenProgram(prog)}>Program: {prog.name}</button>}
       <span style={{ flex: 1 }} />
       {(p.listings || []).slice(0, 4).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--accent-ink)" }}>{l.retailer || host(l.url)}{l.rating ? ` ${stars(l.rating)}` : ""}</a>)}
@@ -470,6 +471,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
         {r.title && <div style={{ fontWeight: 650, marginTop: 2 }}>{r.title}</div>}<div style={{ color: "var(--ink2)", marginTop: 2, lineHeight: 1.45 }}>{r.body}</div>
       </div>)}{shown.length > 200 && <div style={{ fontSize: 12, color: "var(--ink3)", padding: 8 }}>Showing 200 of {shown.length}. Narrow the filter to see more.</div>}</div>}
     </div>}
+    {tab === "lab" && <LabProductPanel product={p} />}
     {tab === "settings" && <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <ProductForm initial={{ ...p, urls: (p.listings || []).map((l) => l.url).join("\n") }} programs={programs} onSaved={onChanged} />
       {p.is_ours && <div className="rv-card" style={{ padding: 12 }}><b>Bazaarvoice</b><div style={{ fontSize: 12.5, color: "var(--ink3)", margin: "4px 0 8px" }}>Pulls every review for this product's Bazaarvoice ID. Needs the Conversations API passkey in Secret Manager.</div><button className="hw-btn sm" disabled={!p.bv_product_id || busy["b" + p.id]} onClick={bv}>Sync from Bazaarvoice</button>{bvMsg && <span style={{ fontSize: 12.5, marginLeft: 8 }}>{bvMsg}</span>}</div>}

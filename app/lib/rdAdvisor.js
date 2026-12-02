@@ -60,3 +60,14 @@ export async function getSupportHookInfo() {
     return await res.json().catch(() => ({ success: false, error: `Setup details returned ${res.status}` }));
   } catch (e) { return { success: false, error: String(e?.message || e) }; }
 }
+
+// Lab reports on helm-api (/plm-lab): extract { pdf_base64, file_name, program_id? }.
+export async function callLab(body) {
+  const token = (await supabase.auth.getSession()).data.session?.access_token;
+  if (!token) return { success: false, error: "Session expired. Refresh the page and try again." };
+  try {
+    const res = await fetch(`${HELM_API_BASE}/plm-lab`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    if (res.status === 413) return { success: false, error: "That PDF is too large to read (20 MB limit)." };
+    return await res.json().catch(() => ({ success: false, error: `Lab reader returned ${res.status}` }));
+  } catch (e) { return { success: false, error: String(e?.message || e) }; }
+}

@@ -49,6 +49,7 @@ const PUBLIC = [
   ['POST', '/rd-advisor'],
   ['POST', '/plm-copilot'],
   ['POST', '/plm-reviews'],          // own auth, same as /rd-advisor
+  ['POST', '/plm-lab'],              // own auth, same as /rd-advisor
   ['POST', '/public-form'],
 ];
 
