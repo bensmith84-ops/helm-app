@@ -61,6 +61,8 @@ app.use(cors({
 app.use('/public-form', express.json({ limit: '45mb' }));
 // Gorgias fills its template as text; parse it ourselves (routes/plm-support-hook.js).
 app.use('/gorgias-hook', express.text({ type: '*/*', limit: '1mb' }));
+// Lab report PDFs arrive base64 in JSON (routes/plm-lab.js).
+app.use('/plm-lab', express.json({ limit: '30mb' }));
 app.use(express.json({ limit: '10mb' }));
 
 app.get('/health', (_req, res) => res.json({ ok: true, ts: new Date().toISOString() }));
@@ -175,6 +177,7 @@ require('./routes/plm-copilot')(app, helpers);
 require('./routes/plm-reviews')(app, helpers);
 require('./routes/plm-support-sync')(app, helpers);
 require('./routes/plm-support-hook')(app, helpers);
+require('./routes/plm-lab')(app, helpers);
 require('./routes/db-inspect')(app, helpers);
 // Ported from Supabase Edge Functions for the cutover.
 require('./routes/notification-dispatch')(app, helpers);
