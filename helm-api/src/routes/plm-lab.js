@@ -38,7 +38,7 @@ const TOOL = {
       match_confidence: { ...n, description: '0-1 for the chosen match' }, match_reason: s,
     } } },
     results: { type: 'array', items: { type: 'object', required: ['sample', 'metric', 'value'], properties: {
-      sample: { type: 'string', description: 'the sample name exactly as in samples[].name' },
+      sample: { type: 'string', description: 'the product this value is for: copy its samples[].name exactly, even where the table uses a lab code or short name' },
       metric: { type: 'string', enum: METRICS }, label: { ...s, description: "lab's name for the measure when metric is other" },
       fabric: { type: ['string', 'null'], enum: [...FABRICS, null] }, substrate: { ...s, description: 'fabric as named in the report' },
       stain: s, cycle: { ...n, description: 'wash cycle number; 0 for virgin/initial/unwashed' }, value: { type: 'number' }, std_dev: n,
@@ -68,6 +68,37 @@ Then call submit_report once.`;
 const ymdOrNull = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const num = (v) => (v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 
+// Tie a result's sample name back to a sample. Reports name products differently
+// in different tables (lab codes, "A+H", the short name), so try the exact name,
+// then any other name the sample has, then a name that contains the other, then
+// the closest word overlap; a lone sample takes everything.
+const norm = (v) => String(v || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+const words = (v) => new Set(norm(v).split(' ').filter((w) => w.length > 1));
+function sampleMatcher(samples) {
+  const names = samples.map((x) => [x.key, [x.name, x.lab_code, x.product_name, x.brand && x.product_name ? `${x.brand} ${x.product_name}` : null, x.version_label].map(norm).filter(Boolean)]);
+  const cache = new Map();
+  const one = (keys) => (keys.length === 1 ? keys[0] : null);
+  return (raw) => {
+    if (samples.length === 1) return samples[0].key;
+    const q = norm(raw); if (cache.has(q)) return cache.get(q);
+    let key = null;
+    if (q) {
+      key = one(names.filter(([, ns]) => ns[0] === q).map(([k]) => k))
+        ?? one(names.filter(([, ns]) => ns.includes(q)).map(([k]) => k))
+        ?? (q.length >= 3 ? one(names.filter(([, ns]) => ns.some((n) => n.length >= 3 && (n.includes(q) || q.includes(n)))).map(([k]) => k)) : null);
+      if (key == null) {
+        const qw = words(raw); let best = 0; let hits = [];
+        for (const [k, ns] of names) {
+          const sc = Math.max(0, ...ns.map((n) => { const nw = words(n); const inter = [...qw].filter((w) => nw.has(w)).length; return inter / (Math.min(qw.size, nw.size) || 1); }));
+          if (sc > best) { best = sc; hits = [k]; } else if (sc === best) hits.push(k);
+        }
+        key = best >= 0.5 ? one(hits) : null;
+      }
+    }
+    cache.set(q, key); return key;
+  };
+}
+
 // Keep what the model returned only where it fits the schema and the candidate lists.
 function clean(out, programs, products) {
   const pIds = new Set(programs.map((p) => p.id)); const cIds = new Set(products.map((p) => p.id));
@@ -86,10 +117,10 @@ function clean(out, programs, products) {
       category: CATS.includes(x.category) ? x.category : 'other', program_id: x.is_ours ? prog : null, product_id: prod,
       confidence: Math.max(0, Math.min(1, num(x.match_confidence) ?? 0)), reason: x.match_reason || null };
   });
-  const byName = new Map(samples.map((x) => [x.name.toLowerCase().trim(), x.key]));
+  const find = sampleMatcher(samples);
   const results = []; let dropped = 0;
   for (const x of out.results || []) {
-    const key = byName.get(String(x.sample || '').toLowerCase().trim()); const v = num(x.value);
+    const key = find(x.sample); const v = num(x.value);
     if (key == null || v == null || !METRICS.includes(x.metric)) { dropped++; continue; }
     results.push({ sample: key, metric: x.metric, label: x.label || null, fabric: FABRICS.includes(x.fabric) ? x.fabric : null, substrate: x.substrate || null,
       stain: x.stain || null, cycle: num(x.cycle) == null ? null : Math.round(num(x.cycle)), value: v, std_dev: num(x.std_dev) });
@@ -121,7 +152,7 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       for (const m of MODELS) {
         try {
           resp = await client.messages.create({
-            model: m, max_tokens: 16000, system: systemPrompt(programs || [], products || []),
+            model: m, max_tokens: 24000, system: systemPrompt(programs || [], products || []),
             tools: [TOOL], tool_choice: { type: 'tool', name: 'submit_report' },
             messages: [{ role: 'user', content: [
               { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 }, title: String(body.file_name || 'report.pdf').slice(0, 200) },
@@ -136,9 +167,17 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       }
       if (!resp) throw lastErr || new Error('No model available');
       const use = (resp.content || []).find((c) => c.type === 'tool_use');
-      if (!use) throw new Error("The report couldn't be read. Try again.");
+      const info = { model, stop: resp.stop_reason, usage: resp.usage, ms: Date.now() - started };
+      if (!use) { console.error('[plm-lab] no tool call', JSON.stringify(info)); throw new Error("The report couldn't be read. Try again."); }
       const out = clean(use.input || {}, programs || [], products || []);
-      if (!out.results.length) return res.json({ success: false, error: "No results tables were found in that PDF." });
+      if (!out.results.length) {
+        const raw = Array.isArray(use.input?.results) ? use.input.results.length : 0;
+        console.error('[plm-lab] no usable results', JSON.stringify({ ...info, samples: out.samples.length, raw_results: raw, dropped: out.dropped,
+          sample_names: out.samples.map((x) => x.name), result_names: [...new Set((use.input?.results || []).map((r) => r && r.sample))].slice(0, 20) }));
+        if (resp.stop_reason === 'max_tokens') return res.json({ success: false, error: 'That report has more results than can be read in one pass. Split the PDF into smaller parts and upload each.' });
+        return res.json({ success: false, error: raw ? `Read ${raw} results but couldn't tie them to the products tested. Try again.` : 'No results tables were found in that PDF.' });
+      }
+      if (resp.stop_reason === 'max_tokens') out.truncated = true;
       console.log(JSON.stringify({ event: 'plm_lab_extract', model, samples: out.samples.length, results: out.results.length, dropped: out.dropped, ms: Date.now() - started }));
       return res.json({ success: true, ...out, model, usage: resp.usage || null });
     } catch (e) {
@@ -148,4 +187,4 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
   });
 };
 
-module.exports._internal = { clean, systemPrompt, TOOL, METRICS, FABRICS };
+module.exports._internal = { clean, systemPrompt, sampleMatcher, TOOL, METRICS, FABRICS };

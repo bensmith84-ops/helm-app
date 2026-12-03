@@ -44,3 +44,27 @@ test('lab: prompt lists the candidates to match against', () => {
   const p = systemPrompt(programs, products);
   assert.ok(p.includes('p-sheets = Laundry Sheets') && p.includes('c-ah = Arm & Hammer Power Sheets Plus Oxi'));
 });
+
+test('lab: ties results to products when tables use lab codes or short names', () => {
+  const out = clean({
+    report: { title: 'Greying', report_type: 'greying' },
+    samples: [
+      { name: 'Earth Breeze Laundry Sheets V-24', lab_code: 'S-101', is_ours: true, version_label: 'V-24', product_name: 'Laundry Sheets' },
+      { name: 'Arm & Hammer Power Sheets Plus Oxi, Clean Cotton Scent', lab_code: 'S-102', brand: 'Arm & Hammer', product_name: 'Power Sheets Plus Oxi' },
+    ],
+    results: [
+      { sample: 'S-101', metric: 'wi', fabric: 'cotton', cycle: 0, value: 80 },
+      { sample: 'V-24', metric: 'wi', fabric: 'cotton', cycle: 1, value: 79 },
+      { sample: 'A&H Power Sheets Plus Oxi', metric: 'wi', fabric: 'cotton', cycle: 1, value: 77 },
+      { sample: 'arm and hammer power sheets plus oxi clean cotton scent', metric: 'wi', fabric: 'cotton', cycle: 0, value: 80.1 },
+      { sample: 'Sheets', metric: 'wi', value: 1 },
+    ],
+  }, programs, products);
+  assert.deepEqual(out.results.map((r) => r.sample), ['0', '0', '1', '1']);
+  assert.equal(out.dropped, 1, 'a name that fits both products is not guessed');
+});
+
+test('lab: a single product takes every result', () => {
+  const out = clean({ report: { title: 'x', report_type: 'greying' }, samples: [{ name: 'Only One' }], results: [{ sample: 'Sample A', metric: 'wi', value: 70 }, { metric: 'wi', value: 71 }] }, programs, products);
+  assert.equal(out.results.length, 2);
+});
