@@ -374,7 +374,7 @@ export function LabUpload({ programId, onClose, onSaved }) {
       <Icon name="clip" size={20} /><b>Choose lab report PDFs</b><span>Stain removal, greying, yellowing or any other test. Each is read, matched to your products and competitors, and shown to you before it's saved.</span>
       <input type="file" accept="application/pdf,.pdf" multiple onChange={(e) => { const f = [...(e.target.files || [])]; if (f.length) { setFiles(f); setI(0); setSaved([]); } }} />
     </label>}
-    {st === "reading" && <div className="lab-wait"><span className="lab-spin" />Reading {files[i]?.name}… this takes up to a minute.</div>}
+    {st === "reading" && <div className="lab-wait"><span className="lab-spin" />Reading {files[i]?.name}… longer reports can take a few minutes.</div>}
     {st === "done" && <div className="lab-wait" style={{ color: "var(--ink)" }}><Icon name="check" size={18} />Saved {saved.length} report{saved.length === 1 ? "" : "s"}: {saved.join("; ")}.</div>}
     {err && <div className="lab-err">{err}{st === "pick" && files.length > 0 && <> <button className="hw-btn sm" onClick={() => read(files[i])}>Try again</button> <button className="hw-btn ghost sm" onClick={skip}>Skip</button></>}</div>}
     {x && (st === "review" || st === "saving") && <div className="lab-review">
