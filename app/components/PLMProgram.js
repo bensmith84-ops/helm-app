@@ -257,13 +257,13 @@ export const PLM_V3_CSS = `
 .pv-msg.a{align-self:flex-start;background:var(--sunken)}
 .pv-empty{color:var(--ink3);font-size:13px;line-height:1.55}
 @container (max-width:380px){.pv-sc .nums{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}.pv-sc .nums b{font-size:17px}}
-.pv-ue{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px 8px;margin-bottom:14px}
+.pv-ue{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px;margin-bottom:14px}
 .pv-cogs{display:grid;grid-template-columns:18px minmax(0,1fr) 64px minmax(40px,90px) 36px;gap:8px;align-items:center;font-size:12.5px;padding:5px 0}
 .pv-gates-lay{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
 .pv-src-top{display:flex;gap:12px;flex-wrap:wrap;align-items:stretch}
 .pv-src-top .pv-stats{flex:1 1 320px}
 .pv-src-top .hw-seg{max-width:100%;overflow-x:auto;scrollbar-width:none}
-.pv-ue{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.pv-ue{grid-template-columns:repeat(4,minmax(0,1fr))}@container pv (max-width:1250px){.pv-ue{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container pv (max-width:1000px){.pv-src-top .pv-stats{flex-basis:100%}}
 @container pv (max-width:1100px){.pv-grid{grid-template-columns:minmax(0,1fr)!important}.pv-rail{position:static}.pv-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container pv (max-width:760px){.pv-grid{padding:14px}.pv-gates-lay{grid-template-columns:minmax(0,1fr)}.pv-gates-lay>.pv-card:first-child{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px}
@@ -647,6 +647,7 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
   const [prices, setPrices] = useState(() => Object.fromEntries(SCEN_DEF.map((s) => [s.key, (saved.scenarios || []).find((x) => x.key === s.key)?.price ?? (tp ? Math.round(tp * s.mult * 100) / 100 : "")])));
   const [sel, setSel] = useState(saved.selected || "base"); const [dirty, setDirty] = useState(false); const [savedAt, setSavedAt] = useState(null);
   const [channels, setChannels] = useState(() => saved.channels || {});
+  const [view, setView] = useState("channels");
   const num = (v) => (v === "" || v == null ? 0 : Number(v) || 0);
   const raw = A.raw === null || A.raw === undefined ? (rmFormula ?? 0) : num(A.raw);
   const cogs = raw + num(A.packaging) + num(A.manufacturing) + num(A.freight);
@@ -659,17 +660,27 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
     let b = supabase.from("plm_programs").update({ cost_scenarios: v }).eq("id", program.id); if (orgId) b = b.eq("org_id", orgId);
     const { error } = await b; if (!error) { onUpdate({ ...program, cost_scenarios: v }); setDirty(false); setSavedAt(new Date()); }
   };
-  const e = econ(prices[sel]); const parts = [["Raw materials" + (A.raw === null || A.raw === undefined ? (rmFormula != null ? " (from formula)" : "") : ""), raw, "flask"], ["Packaging", num(A.packaging), "box"], ["Manufacturing (toll)", num(A.manufacturing), "factory"], ["Freight & duties", num(A.freight), "globe"]];
+  const e = econ(prices[sel]); const parts = [["Raw materials", raw, "flask"], ["Packaging", num(A.packaging), "box"], ["Manufacturing (toll)", num(A.manufacturing), "factory"], ["Freight & duties", num(A.freight), "globe"]];
   // sensitivity: GM% vs price
   const p0 = num(prices[sel]) || tp || 10; const xs = Array.from({ length: 9 }, (_, i) => C.round(p0 * (0.7 + i * 0.075), 2));
   const ys = xs.map((x) => (x ? ((x - cogs) / x) * 100 : 0)); const ymin = Math.min(...ys, target || 100) - 5, ymax = Math.max(...ys, target || 0) + 5;
-  const W = 420, H = 200, px = (i) => 40 + (i / (xs.length - 1)) * (W - 60), py = (y) => 12 + (1 - (y - ymin) / (ymax - ymin)) * (H - 40);
+  const W = 760, H = 220, px = (i) => 40 + (i / (xs.length - 1)) * (W - 60), py = (y) => 12 + (1 - (y - ymin) / (ymax - ymin)) * (H - 40);
   const inp = (k, label, hint, unit = "$") => <label key={k} className="pv-in"><span>{label}{hint && <small>{hint}</small>}</span><span style={{ position: "relative" }}><input inputMode="decimal" value={A[k] === null || A[k] === undefined ? "" : A[k]} placeholder={k === "raw" && rmFormula != null ? money(rmFormula, 3).slice(1) : "0"} onChange={(ev) => set(k, ev.target.value.replace(/[^0-9.]/g, ""))} />{unit && <span style={{ position: "absolute", left: 9, top: 7, color: "var(--ink3)", fontSize: 13 }}>{unit}</span>}</span></label>;
+  const bar = <div className="pv-pbar">
+    <div className="hw-seg">{[["channels", "Channel margins"], ["unit", "Unit cost & price scenarios"]].map(([k, l]) => <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>)}</div>
+    <span className="sp" />
+    <span className={"pv-pstat" + (dirty ? " dirty" : "")}>{dirty ? "Unsaved changes" : savedAt ? "Saved" : saved.updated_at ? `Saved ${new Date(saved.updated_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""}</span>
+    <button className="hw-btn primary sm" disabled={!dirty} onClick={save}>Save model</button>
+  </div>;
+  if (view === "channels") return <div className="cm-wrap">{bar}
+    <ChannelModel value={channels} onChange={(v) => { setChannels(v); setDirty(true); }} base={{ unit_cogs: cogs, msrp: num(prices.base) || tp }} onEditUnitCost={() => setView("unit")} />
+  </div>;
   return <div>
-  <div className="pv-grid">
+  <div className="cm-wrap" style={{ paddingBottom: 0 }}>{bar}</div>
+  <div className="pv-grid" style={{ paddingTop: 0 }}>
     <div className="pv-main">
       <div className="pv-card" style={{ padding: "16px 18px" }}>
-        <div className="pv-h" style={{ marginBottom: 4 }}>Pricing and margin<span className="sp" />{savedAt && !dirty && <span style={{ fontSize: 12, color: "var(--green)", fontWeight: 500 }}>Saved</span>}<button className="hw-btn primary sm" disabled={!dirty} onClick={save}>Save model</button></div>
+        <div className="pv-h" style={{ marginBottom: 4 }}>Price scenarios</div>
         <div className="pv-sub" style={{ margin: "0 0 14px" }}>Per-unit model for {(program.target_markets_v2 || []).join(", ") || "your markets"}. The base price starts from the program's target price; COGS starts from the current formula's raw-material cost.</div>
         <div className="pv-scen">{SCEN_DEF.map((s) => { const x = econ(prices[s.key]); const ok = target && x.gm != null ? x.gm >= target : null; return <div key={s.key} className={"pv-sc" + (sel === s.key ? " on" : "")} onClick={() => { setSel(s.key); setDirty(true); }} role="button" tabIndex={0}>
           <div className="nm"><span style={{ width: 16, height: 16, borderRadius: 8, border: "2px solid " + (sel === s.key ? "var(--accent)" : "var(--line2)"), background: sel === s.key ? "radial-gradient(var(--accent) 40%, transparent 45%)" : "none" }} />{s.label}</div>
@@ -682,7 +693,7 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
           </div>
         </div>; })}</div>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 16 }}>
+      <div className="pv-ugrid">
         <div className="pv-card">
           <div className="pv-h">Key assumptions <span style={{ fontSize: 12, color: "var(--ink3)", fontWeight: 500 }}>per unit</span></div>
           {inp("volume", "Volume (annual units)", null, "")}
@@ -703,9 +714,9 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
           <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, background: "var(--sunken)", borderRadius: 8, padding: "8px 10px", marginTop: 8 }}><span>Total COGS</span><span className="hw-num">{money(cogs)}</span></div>
           <div style={{ fontSize: 12.5, color: "var(--ink2)", marginTop: 10 }}>Year-one revenue at {num(A.volume).toLocaleString()} units: <b>{money(e.revenue, 0)}</b></div>
         </div>
-        <div className="pv-card">
+        <div className="pv-card" style={{ gridColumn: "1 / -1" }}>
           <div className="pv-h">Sensitivity <span style={{ fontSize: 12, color: "var(--ink3)", fontWeight: 500 }}>gross margin vs price</span></div>
-          {!cogs ? <Empty>Enter costs to see how margin moves with price.</Empty> : <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} role="img" aria-label="Gross margin by price">
+          {!cogs ? <Empty>Enter costs to see how margin moves with price.</Empty> : <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", maxHeight: 260 }} role="img" aria-label="Gross margin by price">
             {[0, 1, 2, 3].map((i) => { const y = ymin + ((ymax - ymin) * i) / 3; return <g key={i}><line x1={40} x2={W - 20} y1={py(y)} y2={py(y)} stroke="var(--line)" /><text x={34} y={py(y) + 4} textAnchor="end" style={{ font: "11px var(--sans)", fill: "var(--ink3)" }}>{Math.round(y)}%</text></g>; })}
             {target && <g><line x1={40} x2={W - 20} y1={py(target)} y2={py(target)} stroke="var(--green)" strokeDasharray="4 4" /><text x={W - 22} y={py(target) - 5} textAnchor="end" style={{ font: "600 11px var(--sans)", fill: "var(--green)" }}>Target {target}%</text></g>}
             <path d={`M${px(0)},${py(ys[0])} ` + ys.map((y, i) => `L${px(i)},${py(y)}`).join(" ") + ` L${px(ys.length - 1)},${H - 28} L${px(0)},${H - 28}Z`} fill="var(--accent)" opacity=".1" />
@@ -730,10 +741,6 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
         </div>
       </AgentRail>
     </div>
-  </div>
-  <div className="cm-wrap">
-    <ChannelModel value={channels} onChange={(v) => { setChannels(v); setDirty(true); }} base={{ unit_cogs: cogs, msrp: num(prices.base) || tp }} />
-    {dirty && <div className="cm-save"><span>Unsaved changes</span><button className="hw-btn primary sm" onClick={save}>Save model</button></div>}
   </div>
   </div>;
 }
@@ -760,7 +767,7 @@ function TimelineTab({ program, d, ask, navigateToProject, setView }) {
           <div style={{ display: "flex", gap: 16, fontSize: 12, color: "var(--ink3)", marginTop: 12 }}><span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><span style={{ width: 10, height: 10, transform: "rotate(45deg)", background: "var(--green)", borderRadius: 2 }} />Target launch {fmtD(program.target_launch_date)}</span><span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><span style={{ width: 14, borderTop: "2px dashed var(--accent)" }} />Today</span></div>
         </>}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 16 }}>
+      <div className="pv-ugrid">
         <div className="pv-card"><div className="pv-h">Milestones</div>
           <div className="pv-row"><span className="pv-ico"><Icon name="flag" size={16} /></span><span className="t"><b>Target launch</b><small>{program.current_stage === "launched" ? "Launched" : program.target_launch_date ? (days(t, ymd(program.target_launch_date)) < 0 ? `${-days(t, ymd(program.target_launch_date))} days late` : `In ${days(t, ymd(program.target_launch_date))} days`) : "Not set"}</small></span><span style={{ fontWeight: 600 }}>{fmtD(program.target_launch_date)}</span></div>
           {gates.slice(0, 5).map((g) => <div key={g.id} className="pv-row"><span className="pv-ico"><Icon name="check" size={16} /></span><span className="t"><b>{cap(g.from_stage)} → {cap(g.to_stage)}</b><small>{cap(g.decision || "scheduled")}</small></span><span style={{ fontWeight: 600 }}>{fmtD(g.decision_date || g.review_date)}</span></div>)}
@@ -878,7 +885,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
   useEffect(() => { if (sv === "workspace") reload(); }, [tab, sv]); // eslint-disable-line react-hooks/exhaustive-deps
   const facts = [["cal", "Target launch", program.target_launch_date ? fmtD(program.target_launch_date) : "Not set"], ["layers", "Category", program.category ? cap(program.category) : "—"], ["globe", "Markets", (program.target_markets_v2 || []).join(", ") || "—"], ["target", "Target GM%", program.target_gross_margin_pct ? "≥ " + program.target_gross_margin_pct + "%" : "—"], ["tag", "Target price", program.target_unit_price ? money(program.target_unit_price) : "—"]];
   return <div className="pv">
-    <style dangerouslySetInnerHTML={{ __html: PLM_V3_CSS + CM_CSS + `.cm-wrap{padding:0 28px 32px;max-width:1560px}.cm-save{position:sticky;bottom:12px;display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--ink3)}@container pv (max-width:760px){.cm-wrap{padding:0 14px 20px}}` }} />
+    <style dangerouslySetInnerHTML={{ __html: PLM_V3_CSS + CM_CSS + `.cm-wrap{padding:20px 28px 32px;max-width:1560px}.pv-ugrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}@container pv (max-width:900px){.pv-ugrid{grid-template-columns:minmax(0,1fr)}}.pv-pbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}.pv-pbar .sp{flex:1}.pv-pstat{font-size:12.5px;color:var(--ink3)}.pv-pstat.dirty{color:var(--amber);font-weight:600}@container pv (max-width:760px){.cm-wrap{padding:14px 14px 20px}}` }} />
     <div className="pv-head">
       <div className="pv-crumb"><button onClick={onBack}>Programs</button><Icon name="chevR" size={12} /><span style={{ color: "var(--ink)", fontWeight: 600 }} className="hw-trunc">{program.name}</span></div>
       <div className="pv-hero">
