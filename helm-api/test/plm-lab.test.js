@@ -68,3 +68,39 @@ test('lab: a single product takes every result', () => {
   const out = clean({ report: { title: 'x', report_type: 'greying' }, samples: [{ name: 'Only One' }], results: [{ sample: 'Sample A', metric: 'wi', value: 70 }, { metric: 'wi', value: 71 }] }, programs, products);
   assert.equal(out.results.length, 2);
 });
+
+// Route: a stringified results array is accepted, and an empty first read is retried once.
+const express = require('express');
+const mountLab = require('../src/routes/plm-lab');
+async function runRoute(responses) {
+  process.env.ANTHROPIC_API_KEY = 'test'; process.env.POSTGREST_URL = 'http://localhost:1';
+  process.env.PGPASSWORD = process.env.PGPASSWORD || 'test-only';
+  const calls = [];
+  const anthropicFactory = () => ({ messages: { create: async (req) => { calls.push(req); const r = responses[calls.length - 1]; return { stop_reason: 'tool_use', usage: {}, content: [{ type: 'tool_use', name: 'submit_report', input: r }] }; } } });
+  const fetchImpl = async (url) => ({ ok: true, status: 200, json: async () => (/org_memberships/.test(url) ? [{ org_id: 'o1', role: 'admin' }] : []), text: async () => (/org_memberships/.test(url) ? '[{"org_id":"o1","role":"admin"}]' : '[]'), headers: new Map() });
+  const app = express(); app.use(express.json({ limit: '5mb' }));
+  mountLab(app, { pool: { query: async () => ({ rows: [{ id: 'u1' }] }) }, anthropicFactory, verifyFirebase: async () => ({ sub: 'f1', email: 'a@b.c' }), fetchImpl });
+  const srv = app.listen(0); const port = srv.address().port;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/plm-lab`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer t' }, body: JSON.stringify({ action: 'extract', pdf_base64: 'JVBERi0=' }) });
+    return { body: await r.json(), calls };
+  } finally { srv.close(); }
+}
+const greyInput = { report: { title: 'Greying', report_type: 'greying' }, samples: [{ name: 'Laundry Sheets V-24', is_ours: true }, { name: 'A+H Power Sheets Plus Oxi, Clean Cotton Scent' }],
+  results: [{ sample: 'Laundry Sheets V-24', metric: 'wi', fabric: 'cotton', cycle: 0, value: 76.2 }, { sample: 'A+H Power Sheets Plus Oxi, Clean Cotton Scent', metric: 'wi', fabric: 'cotton', cycle: 0, value: 75.1 }] };
+
+test('lab route: accepts results sent as a JSON string', async () => {
+  const { body, calls } = await runRoute([{ ...greyInput, results: JSON.stringify(greyInput.results) }]);
+  assert.equal(body.success, true, body.error); assert.equal(body.results.length, 2); assert.equal(calls.length, 1);
+});
+
+test('lab route: retries once when the first read has no results', async () => {
+  const { body, calls } = await runRoute([{ ...greyInput, results: [] }, greyInput]);
+  assert.equal(body.success, true, body.error); assert.equal(calls.length, 2);
+  assert.match(calls[1].messages[0].content[1].text, /had no results/);
+});
+
+test('lab route: still empty after a retry says so', async () => {
+  const { body, calls } = await runRoute([{ ...greyInput, results: [] }, { ...greyInput, results: [] }]);
+  assert.equal(body.success, false); assert.equal(calls.length, 2); assert.match(body.error, /No results tables/);
+});
