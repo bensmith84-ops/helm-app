@@ -11,6 +11,7 @@ import { renderMarkdown } from "./plmMarkdown";
 import * as C from "../../helm-api/src/lib/advisor/calc";
 import { CopilotPanel, GuidedFlow } from "./PLMCopilot";
 import { LabProgramTab } from "./PLMLab";
+import ChannelModel, { CM_CSS } from "./PLMChannelModel";
 
 // ───────────────────────── constants ─────────────────────────
 export const V3_STAGES = [
@@ -645,6 +646,7 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
   const [A, setA] = useState(() => ({ volume: 100000, raw: rmFormula != null ? null : "", packaging: "", manufacturing: "", freight: "", overhead: "", marketing_pct: "", ...saved.assumptions }));
   const [prices, setPrices] = useState(() => Object.fromEntries(SCEN_DEF.map((s) => [s.key, (saved.scenarios || []).find((x) => x.key === s.key)?.price ?? (tp ? Math.round(tp * s.mult * 100) / 100 : "")])));
   const [sel, setSel] = useState(saved.selected || "base"); const [dirty, setDirty] = useState(false); const [savedAt, setSavedAt] = useState(null);
+  const [channels, setChannels] = useState(() => saved.channels || {});
   const num = (v) => (v === "" || v == null ? 0 : Number(v) || 0);
   const raw = A.raw === null || A.raw === undefined ? (rmFormula ?? 0) : num(A.raw);
   const cogs = raw + num(A.packaging) + num(A.manufacturing) + num(A.freight);
@@ -653,7 +655,7 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
   const set = (k, v) => { setA((p) => ({ ...p, [k]: v })); setDirty(true); };
   const save = async () => {
     const scenarios = SCEN_DEF.map((s) => ({ key: s.key, label: s.label, price: num(prices[s.key]), cogs: C.round(cogs, 4), gm: C.round(econ(prices[s.key]).gm, 2), contrib: C.round(econ(prices[s.key]).contrib, 4) }));
-    const v = { ...saved, assumptions: A, scenarios, selected: sel, updated_at: new Date().toISOString() };
+    const v = { ...saved, assumptions: A, scenarios, selected: sel, channels, updated_at: new Date().toISOString() };
     let b = supabase.from("plm_programs").update({ cost_scenarios: v }).eq("id", program.id); if (orgId) b = b.eq("org_id", orgId);
     const { error } = await b; if (!error) { onUpdate({ ...program, cost_scenarios: v }); setDirty(false); setSavedAt(new Date()); }
   };
@@ -663,7 +665,8 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
   const ys = xs.map((x) => (x ? ((x - cogs) / x) * 100 : 0)); const ymin = Math.min(...ys, target || 100) - 5, ymax = Math.max(...ys, target || 0) + 5;
   const W = 420, H = 200, px = (i) => 40 + (i / (xs.length - 1)) * (W - 60), py = (y) => 12 + (1 - (y - ymin) / (ymax - ymin)) * (H - 40);
   const inp = (k, label, hint, unit = "$") => <label key={k} className="pv-in"><span>{label}{hint && <small>{hint}</small>}</span><span style={{ position: "relative" }}><input inputMode="decimal" value={A[k] === null || A[k] === undefined ? "" : A[k]} placeholder={k === "raw" && rmFormula != null ? money(rmFormula, 3).slice(1) : "0"} onChange={(ev) => set(k, ev.target.value.replace(/[^0-9.]/g, ""))} />{unit && <span style={{ position: "absolute", left: 9, top: 7, color: "var(--ink3)", fontSize: 13 }}>{unit}</span>}</span></label>;
-  return <div className="pv-grid">
+  return <div>
+  <div className="pv-grid">
     <div className="pv-main">
       <div className="pv-card" style={{ padding: "16px 18px" }}>
         <div className="pv-h" style={{ marginBottom: 4 }}>Pricing and margin<span className="sp" />{savedAt && !dirty && <span style={{ fontSize: 12, color: "var(--green)", fontWeight: 500 }}>Saved</span>}<button className="hw-btn primary sm" disabled={!dirty} onClick={save}>Save model</button></div>
@@ -727,6 +730,11 @@ function PricingTab({ program, d, ask, onUpdate, formula }) {
         </div>
       </AgentRail>
     </div>
+  </div>
+  <div className="cm-wrap">
+    <ChannelModel value={channels} onChange={(v) => { setChannels(v); setDirty(true); }} base={{ unit_cogs: cogs, msrp: num(prices.base) || tp }} />
+    {dirty && <div className="cm-save"><span>Unsaved changes</span><button className="hw-btn primary sm" onClick={save}>Save model</button></div>}
+  </div>
   </div>;
 }
 
@@ -870,7 +878,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
   useEffect(() => { if (sv === "workspace") reload(); }, [tab, sv]); // eslint-disable-line react-hooks/exhaustive-deps
   const facts = [["cal", "Target launch", program.target_launch_date ? fmtD(program.target_launch_date) : "Not set"], ["layers", "Category", program.category ? cap(program.category) : "—"], ["globe", "Markets", (program.target_markets_v2 || []).join(", ") || "—"], ["target", "Target GM%", program.target_gross_margin_pct ? "≥ " + program.target_gross_margin_pct + "%" : "—"], ["tag", "Target price", program.target_unit_price ? money(program.target_unit_price) : "—"]];
   return <div className="pv">
-    <style dangerouslySetInnerHTML={{ __html: PLM_V3_CSS }} />
+    <style dangerouslySetInnerHTML={{ __html: PLM_V3_CSS + CM_CSS + `.cm-wrap{padding:0 28px 32px;max-width:1560px}.cm-save{position:sticky;bottom:12px;display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--ink3)}@container pv (max-width:760px){.cm-wrap{padding:0 14px 20px}}` }} />
     <div className="pv-head">
       <div className="pv-crumb"><button onClick={onBack}>Programs</button><Icon name="chevR" size={12} /><span style={{ color: "var(--ink)", fontWeight: 600 }} className="hw-trunc">{program.name}</span></div>
       <div className="pv-hero">
