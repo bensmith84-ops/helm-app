@@ -99,6 +99,15 @@ function sampleMatcher(samples) {
   };
 }
 
+// The model sometimes sends a nested array or object as a JSON string; accept both.
+function parseMaybe(v) { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return v; } }
+function toolInput(raw) {
+  const v = parseMaybe(raw); const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  const arr = (x) => { const a = parseMaybe(x); return Array.isArray(a) ? a.map(parseMaybe).filter((r) => r && typeof r === 'object') : []; };
+  const rep = parseMaybe(o.report);
+  return { ...o, report: rep && typeof rep === 'object' ? { ...rep, conditions: parseMaybe(rep.conditions) } : {}, samples: arr(o.samples), results: arr(o.results) };
+}
+
 // Keep what the model returned only where it fits the schema and the candidate lists.
 function clean(out, programs, products) {
   const pIds = new Set(programs.map((p) => p.id)); const cIds = new Set(products.map((p) => p.id));
@@ -148,32 +157,39 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         who.db.get('/plm_review_products?select=id,name,brand,category,is_ours&order=created_at.desc&limit=400').catch(() => []),
       ]);
       const client = makeClient(anthropicFactory);
-      let resp; let model; let lastErr;
-      for (const m of MODELS) {
-        try {
-          resp = await client.messages.create({
-            model: m, max_tokens: 24000, system: systemPrompt(programs || [], products || []),
-            tools: [TOOL], tool_choice: { type: 'tool', name: 'submit_report' },
-            messages: [{ role: 'user', content: [
-              { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 }, title: String(body.file_name || 'report.pdf').slice(0, 200) },
-              { type: 'text', text: `Read this lab report${body.program_id ? ` (uploaded from program ${body.program_id})` : ''} and submit everything with submit_report.` },
-            ] }],
-          });
-          model = m; break;
-        } catch (e) {
-          lastErr = e;
-          if (!(e?.status === 404 || /model/i.test(e?.message || ''))) throw e;
+      const doc = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 }, title: String(body.file_name || 'report.pdf').slice(0, 200) };
+      const ask = `Read this lab report${body.program_id ? ` (uploaded from program ${body.program_id})` : ''} and submit everything with submit_report.`;
+      const RETRY = 'Your submit_report call had no results. This report does have results tables (for example whiteness index or stain removal values by fabric and wash cycle). Call submit_report again with every number from those tables as its own item in the results array (a JSON array of objects, not a string). If pages repeat, record each value once.';
+      let models = MODELS; let resp; let model; let out; let input; let info;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let lastErr; resp = null;
+        for (const m of models) {
+          try {
+            resp = await client.messages.create({
+              model: m, max_tokens: 24000, system: systemPrompt(programs || [], products || []),
+              tools: [TOOL], tool_choice: { type: 'tool', name: 'submit_report' },
+              messages: [{ role: 'user', content: [doc, { type: 'text', text: attempt ? `${ask}\n\n${RETRY}` : ask }] }],
+            });
+            model = m; models = MODELS.slice(MODELS.indexOf(m)); break;
+          } catch (e) {
+            lastErr = e;
+            if (!(e?.status === 404 || /model/i.test(e?.message || ''))) throw e;
+          }
         }
+        if (!resp) throw lastErr || new Error('No model available');
+        const use = (resp.content || []).find((c) => c.type === 'tool_use');
+        info = { model, attempt, stop: resp.stop_reason, usage: resp.usage, ms: Date.now() - started };
+        if (!use) { console.error('[plm-lab] no tool call', JSON.stringify(info)); continue; }
+        input = toolInput(use.input);
+        out = clean(input, programs || [], products || []);
+        if (out.results.length || resp.stop_reason === 'max_tokens') break;
+        console.error('[plm-lab] no usable results', JSON.stringify({ ...info, input_type: typeof use.input, keys: Object.keys(input), results_type: typeof (use.input || {}).results,
+          samples: out.samples.length, raw_results: input.results.length, dropped: out.dropped, sample_names: out.samples.map((x) => x.name),
+          result_names: [...new Set(input.results.map((r) => r && r.sample))].slice(0, 20) }));
       }
-      if (!resp) throw lastErr || new Error('No model available');
-      const use = (resp.content || []).find((c) => c.type === 'tool_use');
-      const info = { model, stop: resp.stop_reason, usage: resp.usage, ms: Date.now() - started };
-      if (!use) { console.error('[plm-lab] no tool call', JSON.stringify(info)); throw new Error("The report couldn't be read. Try again."); }
-      const out = clean(use.input || {}, programs || [], products || []);
+      if (!out) throw new Error("The report couldn't be read. Try again.");
       if (!out.results.length) {
-        const raw = Array.isArray(use.input?.results) ? use.input.results.length : 0;
-        console.error('[plm-lab] no usable results', JSON.stringify({ ...info, samples: out.samples.length, raw_results: raw, dropped: out.dropped,
-          sample_names: out.samples.map((x) => x.name), result_names: [...new Set((use.input?.results || []).map((r) => r && r.sample))].slice(0, 20) }));
+        const raw = input.results.length;
         if (resp.stop_reason === 'max_tokens') return res.json({ success: false, error: 'That report has more results than can be read in one pass. Split the PDF into smaller parts and upload each.' });
         return res.json({ success: false, error: raw ? `Read ${raw} results but couldn't tie them to the products tested. Try again.` : 'No results tables were found in that PDF.' });
       }
@@ -187,4 +203,4 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
   });
 };
 
-module.exports._internal = { clean, systemPrompt, sampleMatcher, TOOL, METRICS, FABRICS };
+module.exports._internal = { clean, toolInput, systemPrompt, sampleMatcher, TOOL, METRICS, FABRICS };
