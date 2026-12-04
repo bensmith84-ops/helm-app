@@ -7,6 +7,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { callReviews, getSupportHookInfo } from "../lib/rdAdvisor";
+import { buildReviewReportHtml, openReviewReport } from "../lib/reviewReport";
 import { Icon, Chip, Modal, Seg } from "./work/ui";
 import { LabProductPanel } from "./PLMLab";
 
@@ -463,6 +464,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
   const [full, setFull] = useState(() => { try { return localStorage.getItem("plm.reviews.full") === "1"; } catch { return false; } });
   const toggleFull = () => setFull((v) => { try { localStorage.setItem("plm.reviews.full", v ? "0" : "1"); } catch {} return !v; });
   const [tab, setTab] = useState("readout"); const [revs, setRevs] = useState(null); const [f, setF] = useState({ stars: "all", source: "all", q: "" }); const [csv, setCsv] = useState(false); const [bvMsg, setBvMsg] = useState(null);
+  const [expErr, setExpErr] = useState(null);
   const [rmSure, setRmSure] = useState(null); const [rmMsg, setRmMsg] = useState(null); const [revTick, setRevTick] = useState(0);
   useEffect(() => { if (!p || (tab !== "reviews" && tab !== "settings")) return; supabase.from("plm_reviews").select("id,rating,title,body,source,reviewed_at,url,meta").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(2000).then((r) => setRevs(r.data || [])); }, [p?.id, tab, st?.n, revTick]); // eslint-disable-line
   if (!p) return null;
@@ -478,10 +480,19 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
     for (let i = 0; i < ids.length; i += 200) await supabase.from("plm_reviews").delete().in("id", ids.slice(i, i + 200));
     setRmSure(null); setRmMsg(`Removed ${ids.length} review${ids.length === 1 ? "" : "s"}.${ins ? " Read again to update the read-out." : ""}`); setRevTick((t) => t + 1); onChanged();
   };
+  const exportReport = () => {
+    setExpErr(null);
+    const r = openReviewReport(async () => {
+      const { data } = await supabase.from("plm_reviews").select("rating,title,body,source,reviewed_at,url").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(2000);
+      return buildReviewReportHtml({ product: p, stats: st, reviews: data || [], program: prog });
+    });
+    if (r.error) setExpErr(r.error);
+  };
   const tickets = st?.cx_n || 0; const rated = st?.rated_n || 0; const other = Math.max(0, (st?.n || 0) - tickets);
   const attrs = (ins?.attributes || []).slice().sort((a, b) => (b.mention_share || 0) - (a.mention_share || 0));
   return <Modal title={`${p.brand ? p.brand + " " : ""}${p.name}`} onClose={onClose} width={1000} full={full} onFull={toggleFull} footer={<>
-    <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{p.analyzed_at ? `Read-out from ${ago(p.analyzed_at)}` : "Not read yet"}</span>
+    <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{expErr || (p.analyzed_at ? `Read-out from ${ago(p.analyzed_at)}` : "Not read yet")}</span>
+    <button className="hw-btn" disabled={!ins} title={ins ? "A formatted report to save as PDF" : "Read the reviews first"} onClick={exportReport}><Icon name="download" size={14} />Export report</button>
     <button className="hw-btn" disabled={working} onClick={() => run("r" + p.id, { action: "research", product_id: p.id })}><Icon name="globe" size={14} />{busy["r" + p.id] ? "Researching…" : "Research the web"}</button>
     <button className="hw-btn primary" disabled={working || !st?.n} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
   </>}>
