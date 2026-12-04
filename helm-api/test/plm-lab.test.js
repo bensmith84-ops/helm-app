@@ -104,3 +104,15 @@ test('lab route: still empty after a retry says so', async () => {
   const { body, calls } = await runRoute([{ ...greyInput, results: [] }, { ...greyInput, results: [] }]);
   assert.equal(body.success, false); assert.equal(calls.length, 2); assert.match(body.error, /No results tables/);
 });
+
+test('lab: malodor and dishwash results keep controls, units and the new measures', () => {
+  const out = clean({
+    report: { title: 'Malodor', report_type: 'malodor' },
+    samples: [{ name: 'Water Control', is_control: true, is_ours: true, match_program_id: 'p-sheets' }, { name: 'Earth Breeze (Fragrance Free) L06-LS-FF30S', is_ours: true, version_label: 'L-06' }, { name: 'Purex Bright Clean', match_product_id: 'c-ah' }],
+    results: [{ sample: 'Water Control', metric: 'malodor_rating', stain: 'Garlic Oil', value: 1.4, std_dev: 0.5 },
+      { sample: 'Earth Breeze (Fragrance Free) L06-LS-FF30S', metric: 'malodor_rating', stain: 'Garlic Oil', value: 1.0 },
+      { sample: 'Purex Bright Clean', metric: 'gloss', substrate: '304 stainless steel', cycle: 3, value: 122, unit: 'GU' }],
+  }, programs, products);
+  assert.equal(out.samples[0].is_control, true); assert.equal(out.samples[0].is_ours, false); assert.equal(out.samples[0].program_id, null);
+  assert.equal(out.results.length, 3); assert.equal(out.results[2].unit, 'GU'); assert.equal(out.report.report_type, 'malodor');
+});

@@ -11,7 +11,7 @@ import { Icon, Chip, Modal, Seg } from "./work/ui";
 import { LabProductPanel } from "./PLMLab";
 
 export const REVIEW_CATS = [
-  ["laundry_sheets", "Laundry sheets"], ["dish_tabs", "Dish tabs"], ["stain_remover", "Stain remover"],
+  ["laundry_sheets", "Laundry sheets"], ["laundry_detergent", "Laundry detergent"], ["dish_tabs", "Dish tabs"], ["stain_remover", "Stain remover"],
   ["toilet", "Toilet tablets"], ["multi_surface", "Multi-surface"], ["scent_booster", "Scent booster"], ["other", "Other"],
 ];
 const CAT_LABEL = Object.fromEntries(REVIEW_CATS);

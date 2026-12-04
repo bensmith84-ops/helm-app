@@ -9,10 +9,11 @@
 const { resolveUserDb, makeClient } = require('../lib/advisor/engine');
 
 const MODELS = (process.env.PLM_LAB_MODELS || 'claude-sonnet-5-5,claude-opus-5-5,claude-sonnet-4-6').split(',').map((s) => s.trim()).filter(Boolean);
-const TYPES = ['stain_removal', 'greying', 'yellowing', 'other'];
-const METRICS = ['sri', 'stain_delta_e', 'redeposition_delta_e', 'wi', 'wi_delta', 'yi', 'yi_delta', 'other'];
+const TYPES = ['stain_removal', 'greying', 'yellowing', 'malodor', 'color_fastness', 'dishwash', 'surface_cleaning', 'other'];
+const METRICS = ['sri', 'stain_delta_e', 'redeposition_delta_e', 'wi', 'wi_delta', 'yi', 'yi_delta',
+  'malodor_rating', 'color_delta_e', 'spotting', 'filming', 'gloss', 'gloss_delta', 'cleaning_pct', 'other'];
 const FABRICS = ['cotton', 'poly_cotton', 'polyester', 'other'];
-const CATS = ['laundry_sheets', 'dish_tabs', 'stain_remover', 'toilet', 'multi_surface', 'scent_booster', 'other'];
+const CATS = ['laundry_sheets', 'laundry_detergent', 'dish_tabs', 'stain_remover', 'toilet', 'multi_surface', 'scent_booster', 'other'];
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
 const s = { type: ['string', 'null'] }; const n = { type: ['number', 'null'] };
@@ -30,6 +31,7 @@ const TOOL = {
     } },
     samples: { type: 'array', items: { type: 'object', required: ['name'], properties: {
       name: { type: 'string', description: 'product name exactly as in the report' }, lab_code: s, lot: s, dose: s, received_on: { ...s, description: 'YYYY-MM-DD' },
+      is_control: { type: 'boolean', description: 'true for a blank or reference treatment that is not a product, e.g. "Water Control" or "Water only"' },
       is_ours: { type: 'boolean', description: "true when the product is the client's own (the report was prepared for them and it carries their brand or a version code)" },
       brand: s, product_name: { ...s, description: 'name without brand' }, version_label: { ...s, description: 'version or formula code in the name, e.g. V-24' },
       category: { type: 'string', enum: CATS },
@@ -40,8 +42,10 @@ const TOOL = {
     results: { type: 'array', items: { type: 'object', required: ['sample', 'metric', 'value'], properties: {
       sample: { type: 'string', description: 'the product this value is for: copy its samples[].name exactly, even where the table uses a lab code or short name' },
       metric: { type: 'string', enum: METRICS }, label: { ...s, description: "lab's name for the measure when metric is other" },
-      fabric: { type: ['string', 'null'], enum: [...FABRICS, null] }, substrate: { ...s, description: 'fabric as named in the report' },
-      stain: s, cycle: { ...n, description: 'wash cycle number; 0 for virgin/initial/unwashed' }, value: { type: 'number' }, std_dev: n,
+      fabric: { type: ['string', 'null'], enum: [...FABRICS, null] }, substrate: { ...s, description: 'fabric, dye fabric or surface as named in the report' },
+      stain: { ...s, description: 'the stain, malodor, dye or soil the value is for, as named in the report (e.g. "Grass", "Garlic Oil", "Red Reactive Dye/Cotton", "DM-06 Cheese, baked")' },
+      cycle: { ...n, description: 'wash cycle number; 0 for virgin/initial/unwashed' }, value: { type: 'number' }, std_dev: n,
+      unit: { ...s, description: 'unit when not obvious, e.g. "GU", "%", "rating 1-5"' },
     } } },
   } },
 };
@@ -54,10 +58,15 @@ Read every results table. Record one result per number:
 - Soil redeposition Delta E on a white tracer: "redeposition_delta_e" (lower is better).
 - Greying / whiteness (ASTM E313 whiteness index): "wi" per fabric per cycle, with cycle 0 for virgin/unwashed/initial, and "wi_delta" per fabric per cycle when the report gives it.
 - Yellowing (yellowness index): "yi" and "yi_delta" the same way.
+- Malodor (odor intensity panel ratings): "malodor_rating" per malodor, in stain (lower is better). Include the water/blank control as a sample with is_control true.
+- Colour fastness: "color_delta_e" per dye/fabric swatch, in stain (lower is better). Don't record the totals.
+- Dishwasher tests (ASTM D3556 spotting and filming): "spotting" and "filming" ratings per cycle (lower is better); dishwash monitor SRI on melamine etc. as "sri" with the soil in stain and the surface in substrate; stainless steel gloss as "gloss" (initial is cycle 0, final is the last cycle) and its drop as "gloss_delta"; black plastic Delta E as "stain_delta_e" with substrate "Black plastic".
+- Surface cleaning efficiency (% soil removed): "cleaning_pct" with the surface in substrate.
 - Anything else numeric: "other" with its label.
+Set report_type: stain_removal, greying (whiteness/anti-redeposition), yellowing, malodor, color_fastness, dishwash (spotting, filming, gloss, dishware cleaning), surface_cleaning, or other. When pages repeat, record each value once.
 Fabric: map to cotton, poly_cotton (any polyester/cotton blend), polyester or other, and keep the report's own name in substrate. Copy numbers exactly; include standard deviations.
 
-Products: list each product tested. Earth Breeze is the client; its products usually carry a version or formula code (e.g. "Laundry Sheets V-24") and no other brand. Other brands are competitors (e.g. "A+H" is Arm & Hammer).
+Products: list each product tested. Earth Breeze is the client; its products carry the Earth Breeze name, a version or SKU code (e.g. "Laundry Sheets V-24", "L-06-LS-CF30S-R", "Internal Control"), or are supplier prototypes made for it (e.g. "Joyson 301B", "Sunstate 80N", "New Multi-Surface Cleaner"). Other brands are competitors (e.g. "A+H" is Arm & Hammer, Tide, Purex, Clean People, Blueland, Finish, Cascade, Mr. Clean). A water or blank control is not a product: set is_control.
 Match each product to Helm's records when you are confident it is the same product:
 - Our programs (match_program_id, ours only): ${programs.length ? programs.map((p) => `${p.id} = ${p.name}${p.category ? ` (${p.category})` : ''}`).join('; ') : 'none'}
 - Product cards (match_product_id, ours or competitors): ${products.length ? products.map((p) => `${p.id} = ${p.brand ? p.brand + ' ' : ''}${p.name} [${p.category}${p.is_ours ? ', ours' : ''}]`).join('; ') : 'none'}
@@ -122,8 +131,8 @@ function clean(out, programs, products) {
     const prog = pIds.has(x.match_program_id) ? x.match_program_id : null;
     const prod = cIds.has(x.match_product_id) ? x.match_product_id : null;
     return { key: String(i), name: String(x.name).slice(0, 300), lab_code: x.lab_code || null, lot: x.lot || null, dose: x.dose || null, received_on: ymdOrNull(x.received_on),
-      is_ours: !!x.is_ours, brand: x.brand || null, product_name: x.product_name || null, version_label: x.version_label || null,
-      category: CATS.includes(x.category) ? x.category : 'other', program_id: x.is_ours ? prog : null, product_id: prod,
+      is_ours: !x.is_control && !!x.is_ours, is_control: !!x.is_control, brand: x.brand || null, product_name: x.product_name || null, version_label: x.version_label || null,
+      category: CATS.includes(x.category) ? x.category : 'other', program_id: x.is_ours && !x.is_control ? prog : null, product_id: x.is_control ? null : prod,
       confidence: Math.max(0, Math.min(1, num(x.match_confidence) ?? 0)), reason: x.match_reason || null };
   });
   const find = sampleMatcher(samples);
@@ -132,7 +141,7 @@ function clean(out, programs, products) {
     const key = find(x.sample); const v = num(x.value);
     if (key == null || v == null || !METRICS.includes(x.metric)) { dropped++; continue; }
     results.push({ sample: key, metric: x.metric, label: x.label || null, fabric: FABRICS.includes(x.fabric) ? x.fabric : null, substrate: x.substrate || null,
-      stain: x.stain || null, cycle: num(x.cycle) == null ? null : Math.round(num(x.cycle)), value: v, std_dev: num(x.std_dev) });
+      stain: x.stain || null, cycle: num(x.cycle) == null ? null : Math.round(num(x.cycle)), value: v, std_dev: num(x.std_dev), unit: x.unit || null });
   }
   return { report, samples, results, dropped };
 }
