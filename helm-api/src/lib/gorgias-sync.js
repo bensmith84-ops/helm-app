@@ -193,7 +193,10 @@ async function classifyBatch(client, rows, products) {
         messages: [{ role: 'user', content: body }],
       });
       const use = (r.content || []).find((c) => c.type === 'tool_use');
-      return { model, out: use?.input?.tickets || [], usage: r.usage || {} };
+      // The model sometimes sends the array (or its items) as JSON text; accept both.
+      const parse = (v) => { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return null; } };
+      const raw = parse(use?.input?.tickets); const out = (Array.isArray(raw) ? raw : []).map(parse).filter((x) => x && typeof x === 'object');
+      return { model, out, usage: r.usage || {} };
     } catch (e) {
       lastErr = e;
       if (!(e?.status === 404 || /model/i.test(e?.message || ''))) throw e;
@@ -341,4 +344,4 @@ async function syncGorgias({ pool, orgId, budgetMs = 600000, maxTickets = 600, f
   return result;
 }
 
-module.exports = { syncGorgias, _internal: { redact, safe, config, walk, saveMessages, ticketText, classifyPrompt, CATS, ISSUES } };
+module.exports = { syncGorgias, _internal: { classifyBatch, redact, safe, config, walk, saveMessages, ticketText, classifyPrompt, CATS, ISSUES } };
