@@ -61,6 +61,41 @@ const CSS = `
 .rv-bar2 i{display:block;height:100%;border-radius:3px}
 .rv-rev{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
 .rv-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pm{display:flex;flex-direction:column;gap:16px}
+.pm-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pm-links{display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px}.pm-links a{color:var(--accent-ink)}
+.pm-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.pm-stats>div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.pm-stats small{font-size:11px;color:var(--ink3);text-transform:uppercase;letter-spacing:.05em;font-weight:650}.pm-stats b{font-size:22px;font-weight:750;font-variant-numeric:tabular-nums}.pm-stats span{font-size:12.5px;color:var(--ink2);line-height:1.4}
+.pm-summary{margin:0;font-size:15px;line-height:1.65;max-width:78ch;color:var(--ink)}
+.pm-empty{font-size:13.5px;color:var(--ink2);padding:10px 0}
+.pm-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.pm-card{border:1px solid var(--line);border-radius:14px;padding:16px 18px;min-width:0;background:var(--surface)}
+.pm-card h4{margin:0 0 12px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);font-weight:700}.pm-card h4 span{text-transform:none;letter-spacing:0;font-weight:500;margin-left:6px}
+.pm-note{margin:-4px 0 14px;font-size:12.8px;line-height:1.5;color:var(--ink2);background:var(--sunken);border-radius:10px;padding:9px 12px;max-width:none}
+.pm-theme{padding:10px 0;border-top:1px solid var(--line)}.pm-theme:first-of-type{border-top:none;padding-top:0}
+.pm-theme-h{display:flex;gap:10px;align-items:baseline;font-size:13.5px;line-height:1.4}.pm-theme-h b{flex:1;font-weight:650}.pm-theme-h span{font-size:12px;color:var(--ink3);font-variant-numeric:tabular-nums}
+.pm-theme .rv-q{margin-top:6px;line-height:1.45}
+.pm-meter{height:6px;border-radius:3px;background:var(--sunken);overflow:hidden;margin:6px 0 2px}.pm-meter i{display:block;height:100%;border-radius:3px}.pm-meter.thin{height:4px}
+.pm-attrs{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px 22px}
+.pm-attr{padding:4px 0 10px;border-bottom:1px solid var(--line);min-width:0}
+.pm-attr-h{display:flex;align-items:baseline;gap:8px}.pm-attr-h b{flex:1;font-size:13.5px;font-weight:650}
+.pm-score{font-size:17px;font-weight:750;font-variant-numeric:tabular-nums}.pm-score small{font-size:11px;color:var(--ink3);font-weight:500;margin-left:1px}
+.pm-ev{font-size:12.5px;color:var(--ink2);line-height:1.5;margin-top:4px}.pm-ev em{font-style:normal;font-weight:650;color:var(--ink3);margin-right:6px}
+.pm-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:7px;font-size:13.5px;line-height:1.5}
+.pm-ideas{display:flex;flex-direction:column;gap:14px}
+.pm-idea{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px}
+.pm-n{width:24px;height:24px;border-radius:12px;background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.pm-idea b{display:block;font-size:14px;line-height:1.45;font-weight:650}.pm-idea p{margin:4px 0 0;font-size:13.3px;line-height:1.6;color:var(--ink2);max-width:90ch}
+.pm-evq{margin-top:8px;font-size:12.3px;color:var(--ink3);border-left:2px solid var(--line2);padding-left:9px;line-height:1.5;font-style:italic}
+.pm-revs{max-height:560px;overflow:auto}.pm.full .pm-revs{max-height:none}
+.rv-rev.excl{background:color-mix(in srgb,var(--amber) 7%,transparent)}
+.pm-rm{border:none;background:none;color:var(--ink3);cursor:pointer;padding:2px 4px;border-radius:6px;font:inherit;font-size:12px;display:inline-flex;align-items:center}.pm-rm:hover{color:var(--coral);background:var(--coral-soft)}.pm-rm.on{color:var(--coral);font-weight:650}
+.pm-warn{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--amber-soft);color:var(--ink);border-radius:10px;padding:9px 12px;font-size:13px;margin-bottom:10px}.pm-warn span{flex:1;min-width:200px}
+.pm-ok{background:var(--green-soft);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px}
+.pm.full .pm-summary{font-size:16px}
+@container rv (max-width:760px){.pm-two,.pm-stats{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.pm-two,.pm-stats{grid-template-columns:minmax(0,1fr)}}
 @container rv (max-width:760px){.rv{padding:12px 14px 30px}.rv-two{grid-template-columns:minmax(0,1fr)}}
 `;
 
@@ -267,14 +302,14 @@ function OppsPanel({ run, busy, products, programs, orgId, user, onStartProgram,
 
 function ProductForm({ initial, programs, onClose, onSaved }) {
   const { orgId, user } = useAuth();
-  const [f, setF] = useState(() => { const x = { is_ours: false, category: "laundry_sheets", urls: (initial?.listings || []).map((l) => l.url).join("\n"), ...initial }; for (const k of ["name", "brand", "asin", "bv_product_id", "price_note", "program_id"]) x[k] = x[k] ?? ""; return x; });
+  const [f, setF] = useState(() => { const x = { is_ours: false, category: "laundry_sheets", urls: (initial?.listings || []).map((l) => l.url).join("\n"), ...initial }; for (const k of ["name", "brand", "asin", "bv_product_id", "price_note", "program_id"]) x[k] = x[k] ?? ""; x.excl = (initial?.exclude_terms || []).join("\n"); return x; });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
   const save = async () => {
     setBusy(true); setErr(null);
     const urls = String(f.urls || "").split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
     const prev = initial?.listings || [];
     const listings = urls.map((u) => prev.find((l) => l.url === u) || { retailer: host(u), url: u });
-    const row = { name: f.name.trim(), brand: f.brand.trim() || null, is_ours: !!f.is_ours, category: f.category, asin: f.asin.trim() || null, bv_product_id: f.bv_product_id.trim() || null, program_id: f.program_id || null, price_note: f.price_note || null, listings, updated_at: new Date().toISOString() };
+    const row = { name: f.name.trim(), brand: f.brand.trim() || null, is_ours: !!f.is_ours, category: f.category, asin: f.asin.trim() || null, bv_product_id: f.bv_product_id.trim() || null, program_id: f.program_id || null, price_note: f.price_note || null, listings, exclude_terms: String(f.excl || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean), updated_at: new Date().toISOString() };
     const q = initial?.id ? supabase.from("plm_review_products").update(row).eq("id", initial.id) : supabase.from("plm_review_products").insert({ ...row, org_id: orgId, created_by: user?.id || null });
     const { error } = await q; setBusy(false);
     if (error) setErr(error.message); else onSaved();
@@ -288,6 +323,7 @@ function ProductForm({ initial, programs, onClose, onSaved }) {
     <label className="hw-field"><span>Amazon ASIN</span><input className="hw-input" value={f.asin} onChange={set("asin")} /></label>
     <label className="hw-field"><span>Bazaarvoice product ID (ours)</span><input className="hw-input" value={f.bv_product_id} onChange={set("bv_product_id")} /></label>
     <label className="hw-field" style={{ gridColumn: "1/-1" }}><span>Listing pages (one URL per line: Amazon, Walmart, Target, brand site)</span><textarea className="hw-input" rows={3} value={f.urls} onChange={set("urls")} style={{ height: "auto", padding: 8 }} /></label>
+    <label className="hw-field" style={{ gridColumn: "1/-1" }}><span>Leave out (one per line): other products or sites whose reviews shouldn't count here, e.g. an older product with a similar name</span><textarea className="hw-input" rows={2} value={f.excl} onChange={set("excl")} placeholder="Power Pebbles" style={{ height: "auto", padding: 8 }} /></label>
     <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={!!f.is_ours} onChange={set("is_ours")} />This is an Earth Breeze product</label>
     {err && <div style={{ color: "var(--coral)", fontSize: 12.5, gridColumn: "1/-1" }}>{err}</div>}
   </div>;
@@ -421,55 +457,85 @@ function CsvModal({ products, cat, fixedProduct, onClose, onDone }) {
 function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + s.length.toString(36); }
 
 // ───────── one product ─────────
+const isExcludedBy = (terms) => { const t = (terms || []).map((x) => String(x).toLowerCase().trim()).filter((x) => x.length > 1).flatMap((x) => [x, x.replace(/\s+/g, "-"), x.replace(/\s+/g, "")]); return (r) => t.length > 0 && t.some((f) => `${r.url || ""} ${r.title || ""} ${r.body || ""}`.toLowerCase().includes(f)); };
 function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenProgram }) {
   const [sure, setSure] = useState(false);
+  const [full, setFull] = useState(() => { try { return localStorage.getItem("plm.reviews.full") === "1"; } catch { return false; } });
+  const toggleFull = () => setFull((v) => { try { localStorage.setItem("plm.reviews.full", v ? "0" : "1"); } catch {} return !v; });
   const [tab, setTab] = useState("readout"); const [revs, setRevs] = useState(null); const [f, setF] = useState({ stars: "all", source: "all", q: "" }); const [csv, setCsv] = useState(false); const [bvMsg, setBvMsg] = useState(null);
-  useEffect(() => { if (!p || tab !== "reviews") return; supabase.from("plm_reviews").select("id,rating,title,body,source,reviewed_at,url,meta").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(1000).then((r) => setRevs(r.data || [])); }, [p?.id, tab, st?.n]); // eslint-disable-line
+  const [rmSure, setRmSure] = useState(null); const [rmMsg, setRmMsg] = useState(null); const [revTick, setRevTick] = useState(0);
+  useEffect(() => { if (!p || (tab !== "reviews" && tab !== "settings")) return; supabase.from("plm_reviews").select("id,rating,title,body,source,reviewed_at,url,meta").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(2000).then((r) => setRevs(r.data || [])); }, [p?.id, tab, st?.n, revTick]); // eslint-disable-line
   if (!p) return null;
   const ins = p.insights; const working = busy["r" + p.id] || busy["a" + p.id];
   const prog = (programs || []).find((x) => x.id === p.program_id);
-  const shown = (revs || []).filter((r) => (f.stars === "all" || (f.stars === "low" ? r.rating <= 2 : f.stars === "mid" ? r.rating === 3 : r.rating >= 4)) && (f.source === "all" || r.source === f.source) && (!f.q || `${r.title || ""} ${r.body || ""}`.toLowerCase().includes(f.q.toLowerCase())));
+  const excluded = isExcludedBy(p.exclude_terms);
+  const exclRows = (revs || []).filter(excluded);
+  const shown = (revs || []).filter((r) => (f.stars === "all" || (f.stars === "excluded" ? excluded(r) : f.stars === "low" ? r.rating <= 2 : f.stars === "mid" ? r.rating === 3 : r.rating >= 4)) && (f.source === "all" || r.source === f.source) && (!f.q || `${r.title || ""} ${r.body || ""} ${r.url || ""}`.toLowerCase().includes(f.q.toLowerCase())));
   const del = async () => { if (!sure) { setSure(true); return; } await supabase.from("plm_review_products").delete().eq("id", p.id); onChanged(); onClose(); };
   const bv = async () => { setBvMsg("Syncing…"); const r = await run("b" + p.id, { action: "bv_sync", product_id: p.id }); setBvMsg(r.success ? `${r.fetched.toLocaleString()} reviews from Bazaarvoice, ${r.saved.toLocaleString()} new.` : r.error); };
-  return <Modal title={`${p.brand ? p.brand + " " : ""}${p.name}`} onClose={onClose} width={900} footer={<>
-    <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{st?.n ? `${st.n.toLocaleString()} reviews in Helm · avg ${stars(st.avg_rating)}` : "No reviews in Helm yet"}{p.published_rating != null ? ` · ${stars(p.published_rating)} from ${Number(p.published_count || 0).toLocaleString()} on retailers` : ""}</span>
+  const removeRows = async (ids, key) => {
+    if (rmSure !== key) { setRmSure(key); return; }
+    for (let i = 0; i < ids.length; i += 200) await supabase.from("plm_reviews").delete().in("id", ids.slice(i, i + 200));
+    setRmSure(null); setRmMsg(`Removed ${ids.length} review${ids.length === 1 ? "" : "s"}.${ins ? " Read again to update the read-out." : ""}`); setRevTick((t) => t + 1); onChanged();
+  };
+  const tickets = st?.cx_n || 0; const rated = st?.rated_n || 0; const other = Math.max(0, (st?.n || 0) - tickets);
+  const attrs = (ins?.attributes || []).slice().sort((a, b) => (b.mention_share || 0) - (a.mention_share || 0));
+  return <Modal title={`${p.brand ? p.brand + " " : ""}${p.name}`} onClose={onClose} width={1000} full={full} onFull={toggleFull} footer={<>
+    <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{p.analyzed_at ? `Read-out from ${ago(p.analyzed_at)}` : "Not read yet"}</span>
     <button className="hw-btn" disabled={working} onClick={() => run("r" + p.id, { action: "research", product_id: p.id })}><Icon name="globe" size={14} />{busy["r" + p.id] ? "Researching…" : "Research the web"}</button>
     <button className="hw-btn primary" disabled={working || !st?.n} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
   </>}>
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
+    <div className={"pm" + (full ? " full" : "")}>
+    <div className="pm-top">
       <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `Reviews${st?.n ? ` (${st.n})` : ""}`], ["lab", "Lab"], ["settings", "Details"]]} onChange={setTab} />
       {p.is_ours && <Chip t="teal">Ours</Chip>}{prog && <button className="hw-btn ghost sm" onClick={() => onOpenProgram(prog)}>Program: {prog.name}</button>}
       <span style={{ flex: 1 }} />
-      {(p.listings || []).slice(0, 4).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "var(--accent-ink)" }}>{l.retailer || host(l.url)}{l.rating ? ` ${stars(l.rating)}` : ""}</a>)}
+      <span className="pm-links">{(p.listings || []).slice(0, 4).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">{l.retailer || host(l.url)}{l.rating ? ` ${stars(l.rating)}` : ""}</a>)}</span>
     </div>
-    {tab === "readout" && (!ins ? <div style={{ fontSize: 13.5, color: "var(--ink2)", padding: "10px 0" }}>{st?.n ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55 }}>{ins.summary}</p>
-      <div style={{ fontSize: 11.5, color: "var(--ink3)" }}>Read {ago(p.analyzed_at)} from {ins.based_on || "?"} of {ins.stored || "?"} reviews. Shares are estimates.</div>
-      <div className="rv-two">
-        <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Complaints</div>{(ins.complaints || []).map((c, i) => <Theme key={i} c={c} col="var(--coral)" />)}</div>
-        <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Praise</div>{(ins.praise || []).map((c, i) => <Theme key={i} c={c} col="var(--green)" />)}</div>
+
+    {tab === "readout" && <>
+      <div className="pm-stats">
+        <div><small>Retailer rating</small><b>{p.published_rating != null ? stars(p.published_rating) : "—"}</b><span>{p.published_rating != null ? `${Number(p.published_count || 0).toLocaleString()} ratings on the listing pages` : "Research the web to find it"}</span></div>
+        <div><small>In Helm</small><b>{(st?.n || 0).toLocaleString()}</b><span>{tickets.toLocaleString()} support ticket{tickets === 1 ? "" : "s"} · {other.toLocaleString()} review{other === 1 ? "" : "s"} and web quotes{rated ? ` (${rated} with stars, avg ${stars(st.avg_rating)})` : ""}</span></div>
+        <div><small>Read-out</small><b>{ins ? ago(p.analyzed_at) : "—"}</b><span>{ins ? `From ${ins.based_on || "?"} of ${ins.stored || "?"} entries. Shares are estimates.` : "Not read yet"}</span></div>
       </div>
-      <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Scorecard</div>
-        {(ins.attributes || []).slice().sort((a, b) => (b.mention_share || 0) - (a.mention_share || 0)).map((a) => <div key={a.key} style={{ display: "grid", gridTemplateColumns: "140px 44px minmax(0,1fr)", gap: 10, alignItems: "center", padding: "5px 0", fontSize: 12.8 }}>
-          <span style={{ fontWeight: 600 }}>{ATTR_LABEL[a.key] || a.key}</span><span className="rv-sc" style={{ background: scoreCol(a.score) }}>{Number(a.score).toFixed(1)}</span><span style={{ color: "var(--ink2)", minWidth: 0 }}>{a.mention_share != null ? `${Math.round(a.mention_share)}% mention · ` : ""}{a.evidence}</span></div>)}
-      </div>
-      <div className="rv-two">
-        {(ins.unmet_needs || []).length > 0 && <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Unmet needs</div><ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, display: "flex", flexDirection: "column", gap: 4 }}>{ins.unmet_needs.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
-        {(ins.product_ideas || []).length > 0 && <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Product ideas</div>{ins.product_ideas.map((x, i) => <div key={i} style={{ fontSize: 13, marginBottom: 8 }}><b>{x.idea}</b>{x.evidence && <div style={{ color: "var(--ink3)", fontSize: 12.3 }}>{x.evidence}</div>}</div>)}</div>}
-      </div>
-      {(ins.language || []).length > 0 && <div><div className="hw-eyebrow" style={{ marginBottom: 6 }}>Customer language (for claims and copy)</div><div className="rv-chips">{ins.language.map((x, i) => <Chip key={i} t="slate">"{x}"</Chip>)}</div></div>}
-    </div>)}
+      {!ins ? <div className="pm-empty">{st?.n ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <>
+        <p className="pm-summary">{ins.summary}</p>
+        <div className="pm-two">
+          <section className="pm-card"><h4>Complaints</h4>{(ins.complaints || []).map((c, i) => <Theme key={i} c={c} col="var(--coral)" />)}</section>
+          <section className="pm-card"><h4>Praise</h4>{(ins.praise || []).map((c, i) => <Theme key={i} c={c} col="var(--green)" />)}</section>
+        </div>
+        <section className="pm-card">
+          <h4>Attribute scores <span>AI judgement, 1–5</span></h4>
+          <p className="pm-note">These aren't star ratings. When the reviews are read, the AI scores how customers feel about each attribute from the entries in Helm (5 = clearly delighted). {tickets > other ? `Most entries here are support tickets, which are written when something goes wrong, so scores run lower than the ${p.published_rating != null ? stars(p.published_rating) + " " : ""}retailer rating. ` : ""}Use them to see which attributes are weakest, not as a rating.</p>
+          <div className="pm-attrs">{attrs.map((a) => <div key={a.key} className="pm-attr">
+            <div className="pm-attr-h"><b>{ATTR_LABEL[a.key] || a.key}</b><span className="pm-score" style={{ color: scoreCol(a.score) }}>{Number(a.score).toFixed(1)}<small>/5</small></span></div>
+            <div className="pm-meter"><i style={{ width: `${(Number(a.score) / 5) * 100}%`, background: scoreCol(a.score) }} /></div>
+            <div className="pm-ev">{a.mention_share != null && <em>{Math.round(a.mention_share)}% mention</em>}{a.evidence}</div>
+          </div>)}</div>
+        </section>
+        <div className="pm-two">
+          {(ins.unmet_needs || []).length > 0 && <section className="pm-card"><h4>Unmet needs</h4><ul className="pm-list">{ins.unmet_needs.map((x, i) => <li key={i}>{x}</li>)}</ul></section>}
+          {(ins.language || []).length > 0 && <section className="pm-card"><h4>Customer language <span>for claims and copy</span></h4><div className="rv-chips">{ins.language.map((x, i) => <Chip key={i} t="slate">"{x}"</Chip>)}</div></section>}
+        </div>
+        {(ins.product_ideas || []).length > 0 && <section className="pm-card"><h4>Product ideas</h4><div className="pm-ideas">{ins.product_ideas.map((x, i) => { const [head, ...rest] = String(x.idea || "").split(/(?<=\.)\s+/); return <div key={i} className="pm-idea"><span className="pm-n">{i + 1}</span><div><b>{head}</b>{rest.length > 0 && <p>{rest.join(" ")}</p>}{x.evidence && <div className="pm-evq">{x.evidence}</div>}</div></div>; })}</div></section>}
+      </>}
+    </>}
+
     {tab === "reviews" && <div>
+      {exclRows.length > 0 && <div className="pm-warn"><Icon name="alert" size={14} /><span><b>{exclRows.length}</b> stored review{exclRows.length === 1 ? " matches" : "s match"} the exclusions in Details ({(p.exclude_terms || []).join(", ")}). They're left out of read-outs.</span><button className="hw-btn sm" onClick={() => setF({ ...f, stars: "excluded" })}>Show them</button><button className={"hw-btn sm" + (rmSure === "excl" ? " danger" : "")} onClick={() => removeRows(exclRows.map((r) => r.id), "excl")}>{rmSure === "excl" ? `Click again to delete ${exclRows.length}` : "Delete them"}</button></div>}
+      {rmMsg && <div className="pm-ok">{rmMsg}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
-        <Seg value={f.stars} options={[["all", "All"], ["low", "1–2★"], ["mid", "3★"], ["high", "4–5★"]]} onChange={(v) => setF({ ...f, stars: v })} />
+        <Seg value={f.stars} options={[["all", "All"], ["low", "1–2★"], ["mid", "3★"], ["high", "4–5★"], ...(exclRows.length ? [["excluded", "Excluded"]] : [])]} onChange={(v) => setF({ ...f, stars: v })} />
         <select className="hw-input" style={{ width: "auto", height: 32 }} value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} aria-label="Source"><option value="all">All sources</option>{[...new Set((revs || []).map((r) => r.source))].map((s) => <option key={s} value={s}>{SRC_LABEL[s] || s}</option>)}</select>
-        <input className="hw-input" style={{ flex: "1 1 180px", height: 32 }} placeholder="Search reviews" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+        <input className="hw-input" style={{ flex: "1 1 180px", height: 32 }} placeholder="Search text or link" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
         <button className="hw-btn sm" onClick={() => setCsv(true)}>Upload CSV</button>
       </div>
-      {!revs ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Loading…</div> : !shown.length ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>No reviews match.</div> : <div style={{ maxHeight: 460, overflow: "auto" }}>{shown.slice(0, 200).map((r) => <div key={r.id} className="rv-rev">
-        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--ink3)" }}><b style={{ color: scoreCol(r.rating) }}>{r.rating != null ? `${r.rating}★` : r.source === "cx" ? "Ticket" : "–"}</b><span>{SRC_LABEL[r.source] || r.source}</span>{r.meta?.solicited && <span title="The customer was emailed and asked for a review">asked</span>}{r.meta?.incentivized && <span style={{ color: "var(--amber)" }}>incentivised</span>}{r.meta?.recommended === false && <span style={{ color: "var(--coral)" }}>wouldn't recommend</span>}{(r.meta?.quality != null || r.meta?.value != null) && <span>{[r.meta.quality != null && `Quality ${r.meta.quality}`, r.meta.value != null && `Value ${r.meta.value}`].filter(Boolean).join(" · ")}</span>}{r.reviewed_at && <span>{r.reviewed_at}</span>}{r.url && <a href={r.url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{host(r.url)}</a>}</div>
-        {r.title && <div style={{ fontWeight: 650, marginTop: 2 }}>{r.title}</div>}<div style={{ color: "var(--ink2)", marginTop: 2, lineHeight: 1.45 }}>{r.body}</div>
-      </div>)}{shown.length > 200 && <div style={{ fontSize: 12, color: "var(--ink3)", padding: 8 }}>Showing 200 of {shown.length}. Narrow the filter to see more.</div>}</div>}
+      {!revs ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Loading…</div> : !shown.length ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>No reviews match.</div> : <div className="pm-revs">{shown.slice(0, 300).map((r) => <div key={r.id} className={"rv-rev" + (excluded(r) ? " excl" : "")}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12, color: "var(--ink3)", flexWrap: "wrap" }}><b style={{ color: scoreCol(r.rating) }}>{r.rating != null ? `${r.rating}★` : r.source === "cx" ? "Ticket" : "–"}</b><span>{SRC_LABEL[r.source] || r.source}</span>{excluded(r) && <Chip t="amber">Excluded</Chip>}{r.meta?.solicited && <span title="The customer was emailed and asked for a review">asked</span>}{r.meta?.incentivized && <span style={{ color: "var(--amber)" }}>incentivised</span>}{r.meta?.recommended === false && <span style={{ color: "var(--coral)" }}>wouldn't recommend</span>}{(r.meta?.quality != null || r.meta?.value != null) && <span>{[r.meta.quality != null && `Quality ${r.meta.quality}`, r.meta.value != null && `Value ${r.meta.value}`].filter(Boolean).join(" · ")}</span>}{r.reviewed_at && <span>{r.reviewed_at}</span>}{r.url && <a href={r.url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{host(r.url)}</a>}
+          <span style={{ flex: 1 }} /><button className={"pm-rm" + (rmSure === r.id ? " on" : "")} onClick={() => removeRows([r.id], r.id)} title="Delete this review from Helm">{rmSure === r.id ? "Click again to delete" : <Icon name="trash" size={13} />}</button></div>
+        {r.title && <div style={{ fontWeight: 650, marginTop: 2 }}>{r.title}</div>}<div style={{ color: "var(--ink2)", marginTop: 2, lineHeight: 1.5 }}>{r.body}</div>
+      </div>)}{shown.length > 300 && <div style={{ fontSize: 12, color: "var(--ink3)", padding: 8 }}>Showing 300 of {shown.length}. Narrow the filter to see more.</div>}</div>}
     </div>}
     {tab === "lab" && <LabProductPanel product={p} />}
     {tab === "settings" && <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -477,12 +543,14 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
       {p.is_ours && <div className="rv-card" style={{ padding: 12 }}><b>Bazaarvoice</b><div style={{ fontSize: 12.5, color: "var(--ink3)", margin: "4px 0 8px" }}>Pulls every review for this product's Bazaarvoice ID. Needs the Conversations API passkey in Secret Manager.</div><button className="hw-btn sm" disabled={!p.bv_product_id || busy["b" + p.id]} onClick={bv}>Sync from Bazaarvoice</button>{bvMsg && <span style={{ fontSize: 12.5, marginLeft: 8 }}>{bvMsg}</span>}</div>}
       <div><button className="hw-btn sm" onClick={() => setCsv(true)}>Upload a CSV of reviews</button> <button className="hw-btn ghost sm" style={{ color: "var(--coral)" }} onClick={del}>{sure ? "Click again to remove it and its reviews" : "Remove this product"}</button></div>
     </div>}
+    </div>
     {csv && <CsvModal products={[p]} cat={p.category} fixedProduct={p} onClose={() => setCsv(false)} onDone={onChanged} />}
   </Modal>;
 }
 function Theme({ c, col }) {
-  return <div style={{ marginBottom: 10 }}>
-    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}><b style={{ flex: "0 1 auto" }}>{c.theme}</b>{c.share != null && <><div className="rv-bar2"><i style={{ width: `${Math.min(100, c.share)}%`, background: col }} /></div><span style={{ fontSize: 11.5, color: "var(--ink3)", width: 34, textAlign: "right" }}>{Math.round(c.share)}%</span></>}</div>
-    {(c.quotes || []).slice(0, 2).map((q, i) => <div key={i} className="rv-q" style={{ marginTop: 4 }}>"{q}"</div>)}
+  return <div className="pm-theme">
+    <div className="pm-theme-h"><b>{c.theme}</b>{c.share != null && <span>{Math.round(c.share)}%</span>}</div>
+    {c.share != null && <div className="pm-meter thin"><i style={{ width: `${Math.min(100, c.share)}%`, background: col }} /></div>}
+    {(c.quotes || []).slice(0, 2).map((q, i) => <div key={i} className="rv-q">"{q}"</div>)}
   </div>;
 }

@@ -101,6 +101,16 @@ async function bazaarvoiceReviews(product, fetchImpl) {
   return out;
 }
 
+// Terms or sites a product's reviews must not include (e.g. "Power Pebbles" for a
+// newer product with a similar name). A term matches page addresses with spaces
+// as hyphens too, so "power pebbles" catches /products/power-pebbles-....
+function excludeMatcher(terms) {
+  const t = (Array.isArray(terms) ? terms : []).map((x) => String(x || '').toLowerCase().trim()).filter((x) => x.length > 1);
+  if (!t.length) return () => false;
+  const forms = t.flatMap((x) => [x, x.replace(/\s+/g, '-'), x.replace(/\s+/g, '')]);
+  return (...texts) => { const h = texts.map((x) => String(x || '').toLowerCase()).join(' '); return forms.some((f) => h.includes(f)); };
+}
+
 module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, fetchImpl = fetch } = {}) {
   const verifyFb = verifyFirebase || ((t) => require('firebase-admin').auth().verifyIdToken(t));
 
@@ -153,11 +163,12 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_suggest', question: `Category: ${CATEGORY[category] || category}.${exclude ? `\nAlready tracked: ${exclude}` : ''}`, resultSchema: SCHEMAS.suggest, maxSearch: 10, maxFetch: 8 });
         result = { products: (run.result?.products || []).map((p) => ({ ...p, url: verifiedLink(p.url, run) })).filter((p) => p.url) };
       } else if (action === 'research') {
-        const known = (product.listings || []).map((l) => l.url).filter(Boolean);
-        run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_research', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name} (${CATEGORY[category] || category}).${product.asin ? ` Amazon ASIN ${product.asin}.` : ''}${known.length ? `\nKnown listing pages:\n${known.map((u) => '- ' + u).join('\n')}` : ''}`, resultSchema: SCHEMAS.research, maxSearch: 10, maxFetch: 10 });
+        const excl = product.exclude_terms || []; const isExcluded = excludeMatcher(excl);
+        const known = (product.listings || []).map((l) => l.url).filter(Boolean).filter((u) => !isExcluded(u));
+        run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_research', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name} (${CATEGORY[category] || category}).${product.asin ? ` Amazon ASIN ${product.asin}.` : ''}${known.length ? `\nKnown listing pages:\n${known.map((u) => '- ' + u).join('\n')}` : ''}${excl.length ? `\nThese are different products; leave out any page or review about them: ${excl.join('; ')}.` : ''}\nOnly use reviews of this exact product, not other products from the same brand.`, resultSchema: SCHEMAS.research, maxSearch: 10, maxFetch: 10 });
         const r = run.result || {};
-        const listings = (r.listings || []).map((l) => ({ ...l, url: verifiedLink(l.url, run) })).filter((l) => l.url);
-        const excerpts = (r.excerpts || []).map((x) => ({ ...x, url: verifiedLink(x.url, run) })).filter((x) => x.url && x.quote);
+        const listings = (r.listings || []).map((l) => ({ ...l, url: verifiedLink(l.url, run) })).filter((l) => l.url && !isExcluded(l.url, l.retailer));
+        const excerpts = (r.excerpts || []).map((x) => ({ ...x, url: verifiedLink(x.url, run) })).filter((x) => x.url && x.quote && !isExcluded(x.url, x.quote));
         if (excerpts.length) {
           await db.upsertMany('plm_reviews', excerpts.map((x) => ({ org_id: who.orgId, product_id: product.id, source: srcFromUrl(x.url) === 'web' ? 'web' : srcFromUrl(x.url), external_id: 'web-' + hash(x.url, x.quote), rating: x.rating ?? null, title: null, body: x.quote.slice(0, 600), reviewed_at: /^\d{4}-\d{2}-\d{2}/.test(x.date || '') ? x.date.slice(0, 10) : null, url: x.url, verified: null })), 'product_id,source,external_id');
         }
@@ -168,10 +179,11 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         await db.update('plm_review_products', `id=eq.${product.id}`, { listings: merged, researched_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...(cnt ? { published_count: cnt, published_rating: Math.round((rated.reduce((a, l) => a + Number(l.rating) * Number(l.review_count), 0) / cnt) * 100) / 100 } : {}) });
         result = { listings, excerpts_saved: excerpts.length, themes: r.themes || [], notes: r.notes || null };
       } else if (action === 'analyze') {
-        const rows = await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta&order=reviewed_at.desc.nullslast&limit=2000`);
+        const isExcluded = excludeMatcher(product.exclude_terms);
+        const rows = ((await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta,url&order=reviewed_at.desc.nullslast&limit=2000`)) || []).filter((x) => !isExcluded(x.url, x.title, x.body));
         if (!rows?.length) throw new Error('No reviews stored for this product yet. Research it, upload a CSV or wait for support tickets to sync first.');
         const lines = sampleReviews(rows);
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${rows.length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${rows.length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The read-out did not finish. Try again.');
         result = { ...run.result, based_on: lines.length, stored: rows.length };
         await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
@@ -196,4 +208,4 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
   });
 };
 
-module.exports._internal = { SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY, bvMeta, bvRow };
+module.exports._internal = { excludeMatcher, SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY, bvMeta, bvRow };

@@ -170,11 +170,12 @@ export function ColorPicker({ value, onPick }) {
   return <div style={{ display: "flex", gap: 6, padding: 6, flexWrap: "wrap", width: 172 }}>{SWATCHES.map((c) => <button key={c} onClick={() => onPick(c)} style={{ width: 22, height: 22, borderRadius: 7, border: "none", background: c, cursor: "pointer", boxShadow: value === c ? "0 0 0 2px var(--surface), 0 0 0 4px " + c : "none" }} />)}</div>;
 }
 
-export function Modal({ title, onClose, children, footer, width }) {
+// full: fill the window. onFull: show an expand/shrink button that calls it.
+export function Modal({ title, onClose, children, footer, width, full, onFull }) {
   useEffect(() => { const k = (e) => { if (e.key === "Escape") onClose?.(); }; document.addEventListener("keydown", k); return () => document.removeEventListener("keydown", k); }, [onClose]);
-  return <Portal><div className="hw-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
-    <div className="hw-modal" style={{ width: width ? `min(${width}px,100%)` : undefined }}>
-      <div className="hw-modal-h"><h3>{title}</h3><button className="hw-icb" onClick={onClose}><Icon name="x" /></button></div>
+  return <Portal><div className={"hw-scrim" + (full ? " full" : "")} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
+    <div className={"hw-modal" + (full ? " full" : "")} style={{ width: width && !full ? `min(${width}px,100%)` : undefined }}>
+      <div className="hw-modal-h"><h3>{title}</h3>{onFull && <button className="hw-icb" onClick={onFull} title={full ? "Exit full screen" : "Full screen"} aria-label={full ? "Exit full screen" : "Full screen"}><Icon name="expand" /></button>}<button className="hw-icb" onClick={onClose} aria-label="Close"><Icon name="x" /></button></div>
       <div className="hw-modal-b hw-scroll">{children}</div>
       {footer && <div className="hw-modal-f">{footer}</div>}
     </div></div></Portal>;
