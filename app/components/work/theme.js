@@ -111,6 +111,7 @@ textarea.hw-input{height:auto;padding:8px 10px;resize:vertical;line-height:1.5}
 @keyframes hw-fade{from{opacity:0}to{opacity:1}}
 .hw-modal{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh3);width:min(560px,100%);max-height:84vh;display:flex;flex-direction:column;animation:hw-pop .16s cubic-bezier(.2,.8,.2,1)}
 .hw-modal-h{padding:18px 20px 0;display:flex;align-items:center;gap:10px}
+.hw-scrim.full{padding:12px}.hw-modal.full{width:calc(100vw - 24px);max-width:none;height:calc(100vh - 24px);max-height:none;border-radius:12px}.hw-modal.full .hw-modal-b{flex:1}
 .hw-modal-h h3{margin:0;font-weight:700;font-size:17px;flex:1}
 .hw-modal-b{padding:14px 20px;overflow:auto}
 .hw-modal-f{padding:12px 20px 16px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line)}
