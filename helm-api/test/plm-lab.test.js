@@ -116,3 +116,10 @@ test('lab: malodor and dishwash results keep controls, units and the new measure
   assert.equal(out.samples[0].is_control, true); assert.equal(out.samples[0].is_ours, false); assert.equal(out.samples[0].program_id, null);
   assert.equal(out.results.length, 3); assert.equal(out.results[2].unit, 'GU'); assert.equal(out.report.report_type, 'malodor');
 });
+
+test('lab route: compact result rows are read by sample index', async () => {
+  const rows = [[0, 'sri', 'Grass', 'Cotton', 'cotton', null, 61.2, 2.1, null], [1, 'sri', 'Grass', 'Cotton', 'cotton', null, 55.0, null, null], [1, 'other', null, null, null, null, 3, null, 'Panel score']];
+  const { body } = await runRoute([{ ...greyInput, results: rows }]);
+  assert.equal(body.success, true, body.error); assert.equal(body.results.length, 3);
+  assert.deepEqual(body.results.map((r) => r.sample), ['0', '1', '1']); assert.equal(body.results[2].label, 'Panel score'); assert.equal(body.results[0].std_dev, 2.1);
+});

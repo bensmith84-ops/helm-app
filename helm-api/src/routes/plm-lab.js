@@ -39,21 +39,15 @@ const TOOL = {
       match_product_id: { ...s, description: 'id from the product cards list when this is the same product' },
       match_confidence: { ...n, description: '0-1 for the chosen match' }, match_reason: s,
     } } },
-    results: { type: 'array', items: { type: 'object', required: ['sample', 'metric', 'value'], properties: {
-      sample: { type: 'string', description: 'the product this value is for: copy its samples[].name exactly, even where the table uses a lab code or short name' },
-      metric: { type: 'string', enum: METRICS }, label: { ...s, description: "lab's name for the measure when metric is other" },
-      fabric: { type: ['string', 'null'], enum: [...FABRICS, null] }, substrate: { ...s, description: 'fabric, dye fabric or surface as named in the report' },
-      stain: { ...s, description: 'the stain, malodor, dye or soil the value is for, as named in the report (e.g. "Grass", "Garlic Oil", "Red Reactive Dye/Cotton", "DM-06 Cheese, baked")' },
-      cycle: { ...n, description: 'wash cycle number; 0 for virgin/initial/unwashed' }, value: { type: 'number' }, std_dev: n,
-      unit: { ...s, description: 'unit when not obvious, e.g. "GU", "%", "rating 1-5"' },
-    } } },
+    results: { type: 'array', description: 'One row per number, as a compact array: [sample, metric, item, substrate, fabric, cycle, value, std_dev, unit_or_label]. sample is the 0-based index into samples. metric is one of: ' + METRICS.join(', ') + '. item is the stain, malodor, dye or soil (e.g. "Grass", "Garlic Oil", "Red Reactive Dye/Cotton", "DM-06 Cheese, baked") or null. substrate is the fabric, dye fabric or surface as named in the report, or null. fabric is one of ' + FABRICS.join(', ') + ' or null. cycle is the wash cycle number (0 for virgin/initial/unwashed) or null. value is the number. std_dev is the standard deviation or null. unit_or_label is the unit when not obvious (e.g. "GU", "%") or, for metric other, the lab\'s name for the measure; otherwise null.',
+      items: { type: 'array', items: { type: ['string', 'number', 'null'] } } },
   } },
 };
 
 function systemPrompt(programs, products) {
   return `You read third-party laundry and cleaning lab reports for Earth Breeze's product team and turn them into structured data.
 
-Read every results table. Record one result per number:
+Read every results table. Record one result per number, as a compact row (see the results field):
 - Stain removal (ASTM D4265 and similar): per stain, "sri" (Stain Removal Index, 0-100, higher is better) and "stain_delta_e" (colour difference left after washing). Record the fabric the stains were on. Do not record the report's totals; they are recomputed.
 - Soil redeposition Delta E on a white tracer: "redeposition_delta_e" (lower is better).
 - Greying / whiteness (ASTM E313 whiteness index): "wi" per fabric per cycle, with cycle 0 for virgin/unwashed/initial, and "wi_delta" per fabric per cycle when the report gives it.
@@ -110,11 +104,20 @@ function sampleMatcher(samples) {
 
 // The model sometimes sends a nested array or object as a JSON string; accept both.
 function parseMaybe(v) { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return v; } }
+// Results come as compact rows [sample index, metric, item, substrate, fabric, cycle,
+// value, std_dev, unit/label] to fit large reports in one pass; objects still work.
+function rowToResult(r, samples) {
+  if (!Array.isArray(r)) return r;
+  const [si, metric, item, substrate, fabric, cycle, value, sd, extra] = r;
+  const idx = Number(si); const smp = Number.isInteger(idx) ? samples[idx] : null;
+  return { sample: smp ? smp.name : typeof si === 'string' ? si : null, metric, stain: item ?? null, substrate: substrate ?? null, fabric: fabric ?? null, cycle: cycle ?? null,
+    value, std_dev: sd ?? null, unit: metric === 'other' ? null : extra ?? null, label: metric === 'other' ? extra ?? null : null };
+}
 function toolInput(raw) {
   const v = parseMaybe(raw); const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   const arr = (x) => { const a = parseMaybe(x); return Array.isArray(a) ? a.map(parseMaybe).filter((r) => r && typeof r === 'object') : []; };
-  const rep = parseMaybe(o.report);
-  return { ...o, report: rep && typeof rep === 'object' ? { ...rep, conditions: parseMaybe(rep.conditions) } : {}, samples: arr(o.samples), results: arr(o.results) };
+  const rep = parseMaybe(o.report); const samples = arr(o.samples);
+  return { ...o, report: rep && typeof rep === 'object' ? { ...rep, conditions: parseMaybe(rep.conditions) } : {}, samples, results: arr(o.results).map((r) => rowToResult(r, samples)) };
 }
 
 // Keep what the model returned only where it fits the schema and the candidate lists.
@@ -168,14 +171,15 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       const client = makeClient(anthropicFactory);
       const doc = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 }, title: String(body.file_name || 'report.pdf').slice(0, 200) };
       const ask = `Read this lab report${body.program_id ? ` (uploaded from program ${body.program_id})` : ''} and submit everything with submit_report.`;
-      const RETRY = 'Your submit_report call had no results. This report does have results tables (for example whiteness index or stain removal values by fabric and wash cycle). Call submit_report again with every number from those tables as its own item in the results array (a JSON array of objects, not a string). If pages repeat, record each value once.';
+      const RETRY = 'Your submit_report call had no results. This report does have results tables (for example whiteness index or stain removal values by fabric and wash cycle). Call submit_report again with every number from those tables as its own item in the results array (a JSON array of row arrays, not a string). If pages repeat, record each value once.';
       let models = MODELS; let resp; let model; let out; let input; let info;
       for (let attempt = 0; attempt < 2; attempt++) {
         let lastErr; resp = null;
         for (const m of models) {
           try {
-            resp = await client.messages.create({
-              model: m, max_tokens: 24000, system: systemPrompt(programs || [], products || []),
+            // Stream so a long read (large reports) isn't cut off by the request timeout.
+            resp = await (client.messages.stream ? (q) => client.messages.stream(q).finalMessage() : (q) => client.messages.create(q))({
+              model: m, max_tokens: 32000, system: systemPrompt(programs || [], products || []),
               tools: [TOOL], tool_choice: { type: 'tool', name: 'submit_report' },
               messages: [{ role: 'user', content: [doc, { type: 'text', text: attempt ? `${ask}\n\n${RETRY}` : ask }] }],
             });
