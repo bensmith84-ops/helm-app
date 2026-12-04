@@ -14,7 +14,7 @@ const { syncGorgias } = require('../lib/gorgias-sync');
 const arr = (items) => ({ type: 'array', items });
 const s = { type: 'string' }; const n = { type: 'number' };
 const ATTRS = ['cleaning', 'stain_removal', 'dissolving', 'residue', 'scent', 'skin_sensitivity', 'fabric_care', 'ease_of_use', 'packaging', 'value', 'eco', 'consistency', 'subscription_shipping'];
-const CATEGORY = { laundry_sheets: 'laundry detergent sheets', dish_tabs: 'dishwasher detergent tablets/pods', stain_remover: 'laundry stain remover sprays and pre-treaters', toilet: 'toilet bowl cleaner tablets', multi_surface: 'multi-surface cleaners (concentrates and sprays)', scent_booster: 'laundry scent boosters', other: 'household cleaning products' };
+const CATEGORY = { laundry_sheets: 'laundry detergent sheets', laundry_detergent: 'laundry detergent pods, powders and liquids', dish_tabs: 'dishwasher detergent tablets/pods', stain_remover: 'laundry stain remover sprays and pre-treaters', toilet: 'toilet bowl cleaner tablets', multi_surface: 'multi-surface cleaners (concentrates and sprays)', scent_booster: 'laundry scent boosters', other: 'household cleaning products' };
 
 const theme = { type: 'object', properties: { theme: s, share: n, quotes: arr(s) }, required: ['theme'] };
 const SCHEMAS = {
