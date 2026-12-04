@@ -97,3 +97,11 @@ test('gorgias: text is cleaned of NULs and half emoji so jsonb accepts it', () =
   assert.equal(safe('a\u0000b'), 'ab');
   assert.equal(safe('x\udc00y'), 'xy');
 });
+
+test('gorgias: classifier output sent as JSON text is still read', async () => {
+  const { classifyBatch } = require('../src/lib/gorgias-sync')._internal;
+  const tickets = [{ i: 0, product_feedback: true, category: 'dish_tabs', issue: 'dissolving', sentiment: 'negative', summary: 's', quote: 'q' }];
+  const client = { messages: { create: async () => ({ usage: {}, content: [{ type: 'tool_use', name: 'submit_tickets', input: { tickets: JSON.stringify(tickets) } }] }) } };
+  const r = await classifyBatch(client, [{ ticket_id: 1, msgs: [{ text: 'tabs not dissolving' }] }], []);
+  assert.equal(r.out.length, 1); assert.equal(r.out[0].category, 'dish_tabs');
+});
