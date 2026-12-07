@@ -7,7 +7,10 @@
 //   opps      { category }                 -> category matrix and opportunities from every card's read-out
 //   bv_sync   { product_id }               -> pull the product's reviews from Bazaarvoice (needs BAZAARVOICE_PASSKEY)
 //   support_sync {}                        -> a short Gorgias sync now (the full one runs every 30 minutes)
+//   amazon_pull   { product_id }           -> Amazon's review topics for the card's ASIN (needs Helm's SP-API credentials)
+//   amazon_import { product_id, data }     -> the same topics from a Helium 10 / Customer Feedback file
 const crypto = require('crypto');
+const amazon = require('../lib/amazon-insights');
 const { runAdvisor, resolveUserDb, makeClient, verifiedLink } = require('../lib/advisor/engine');
 const { syncGorgias } = require('../lib/gorgias-sync');
 
@@ -23,6 +26,7 @@ const SCHEMAS = {
     listings: arr({ type: 'object', properties: { retailer: s, url: s, rating: n, review_count: n, price: s }, required: ['retailer', 'url'] }),
     excerpts: arr({ type: 'object', properties: { quote: s, rating: n, url: s, source: s, date: s }, required: ['quote', 'url'] }),
     themes: arr(theme), notes: s,
+    product: { type: 'object', properties: { brand: s, name: s }, description: 'The exact product: brand, and its name without the brand (only needed when the card has no name yet).' },
   }, required: ['excerpts'] },
   analyze: { type: 'object', properties: {
     summary: s,
@@ -40,6 +44,30 @@ const SCHEMAS = {
     }, required: ['title', 'type', 'insight', 'brief'] }),
   }, required: ['summary', 'opportunities'] },
 };
+
+// A card added from just an ASIN is named "Amazon <ASIN>" until research or Amazon's data names it.
+const isPlaceholder = (p) => !!p.asin && (!p.name || p.name.trim() === `Amazon ${p.asin}`);
+// What Amazon's data adds to the card: the ASIN, a name for an unnamed card, and the Amazon listing.
+function cardFromAmazon(product, ai) {
+  const out = {};
+  if (!product.asin) out.asin = ai.asin;
+  if (isPlaceholder({ ...product, asin: product.asin || ai.asin }) && ai.item_name) {
+    out.name = ai.item_name.replace(new RegExp(`^${(ai.brand || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[,|:-]?\\s*`, 'i'), '').split(/\s[|,]\s|,\s/)[0].slice(0, 120) || ai.item_name.slice(0, 120);
+    if (ai.brand && !product.brand) out.brand = ai.brand;
+  }
+  if (ai.rating != null) {
+    const url = `https://www.amazon.com/dp/${ai.asin}`;
+    const listings = [...(product.listings || [])];
+    const i = listings.findIndex((l) => /amazon\./.test(l.url || '') && (l.url.includes(ai.asin) || listings.filter((x) => /amazon\./.test(x.url || '')).length === 1));
+    const amz = { retailer: 'Amazon', url, rating: ai.rating, review_count: ai.review_count, ...(ai.price ? { price: `$${ai.price.toFixed(2)}` } : {}) };
+    if (i >= 0) listings[i] = { ...listings[i], ...amz, url: listings[i].url }; else listings.push(amz);
+    out.listings = listings;
+    const rated = listings.filter((l) => l.rating && l.review_count);
+    const cnt = rated.reduce((a, l) => a + Number(l.review_count), 0);
+    if (cnt) { out.published_count = cnt; out.published_rating = Math.round((rated.reduce((a, l) => a + Number(l.rating) * Number(l.review_count), 0) / cnt) * 100) / 100; }
+  }
+  return out;
+}
 
 const hash = (...parts) => crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 20);
 const srcFromUrl = (u) => { const h = (() => { try { return new URL(u).hostname; } catch { return ''; } })(); return /amazon\./.test(h) ? 'amazon' : /walmart\./.test(h) ? 'walmart' : /target\./.test(h) ? 'target' : 'web'; };
@@ -120,8 +148,9 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       who = await resolveUserDb(req, { pool, verifyFirebase: verifyFb, fetchImpl });
       if (who.error) return res.status(who.error[0]).json({ success: false, error: who.error[1] });
       const body = req.body || {}; const action = body.action;
-      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync', 'support_sync'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
-      if (!['bv_sync', 'support_sync'].includes(action) && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
+      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync', 'support_sync', 'amazon_pull', 'amazon_import'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
+      const noAi = ['bv_sync', 'support_sync', 'amazon_pull', 'amazon_import'];
+      if (!noAi.includes(action) && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
       const db = who.db;
       if (action === 'support_sync') {
         const out = await syncGorgias({ pool, orgId: who.orgId, budgetMs: 50000, maxTickets: 100, fetchImpl, anthropicFactory });
@@ -130,7 +159,7 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         return res.json({ success: !out.error, error: out.error || undefined, result: out });
       }
       let product = null;
-      if (['research', 'analyze', 'bv_sync'].includes(action)) {
+      if (['research', 'analyze', 'bv_sync', 'amazon_pull', 'amazon_import'].includes(action)) {
         if (!body.product_id) return res.status(400).json({ success: false, error: 'product_id required' });
         product = (await db.get(`/plm_review_products?id=eq.${encodeURIComponent(body.product_id)}&select=*`))?.[0];
         if (!product) return res.status(404).json({ success: false, error: 'Product card not found' });
@@ -151,6 +180,21 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         return res.json({ success: true, fetched: rows.length, saved });
       }
 
+      // Amazon review topics: no AI, saved on the card.
+      if (action === 'amazon_pull' || action === 'amazon_import') {
+        let ai;
+        if (action === 'amazon_pull') {
+          if (!product.asin) return res.status(400).json({ success: false, error: "Add this product's Amazon ASIN or link in Details first." });
+          ai = await amazon.spApiPull(product.asin, { marketplace: body.marketplace || 'US', fetchImpl });
+        } else {
+          if (!body.data) return res.status(400).json({ success: false, error: 'data required' });
+          ai = amazon.normalize(body.data, { source: body.source || 'helium10' });
+          if (product.asin && product.asin !== ai.asin && !body.relink) return res.status(400).json({ success: false, error: `This card is linked to ${product.asin}, but the file is for ${ai.asin}.`, code: 'asin_mismatch' });
+        }
+        await db.update('plm_review_products', `id=eq.${product.id}`, { ...cardFromAmazon(body.relink ? { ...product, asin: null } : product, ai), amazon_insights: ai, amazon_insights_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+        return res.json({ success: true, asin: ai.asin, positive: ai.positive.length, negative: ai.negative.length, from: ai.from, to: ai.to });
+      }
+
       const client = makeClient(anthropicFactory);
       const titles = { suggest: 'Suggest products to track', research: 'Research reviews', analyze: 'Analyse reviews', opps: 'Find opportunities' };
       const row = await db.insert('plm_agent_runs', { org_id: who.orgId, program_id: product?.program_id || null, kind: `review_${action}`, title: `${titles[action]}${product ? ': ' + product.name : ` · ${CATEGORY[category] || category}`}`, status: 'running', input: { product_id: product?.id || null, category }, created_by: who.userId });
@@ -165,7 +209,8 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       } else if (action === 'research') {
         const excl = product.exclude_terms || []; const isExcluded = excludeMatcher(excl);
         const known = (product.listings || []).map((l) => l.url).filter(Boolean).filter((u) => !isExcluded(u));
-        run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_research', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name} (${CATEGORY[category] || category}).${product.asin ? ` Amazon ASIN ${product.asin}.` : ''}${known.length ? `\nKnown listing pages:\n${known.map((u) => '- ' + u).join('\n')}` : ''}${excl.length ? `\nThese are different products; leave out any page or review about them: ${excl.join('; ')}.` : ''}\nOnly use reviews of this exact product, not other products from the same brand.`, resultSchema: SCHEMAS.research, maxSearch: 10, maxFetch: 10 });
+        const unnamed = isPlaceholder(product);
+        run = await runAdvisor({ ...base, mode: 'sourcing', task: 'review_research', question: `Product: ${unnamed ? `the product at https://www.amazon.com/dp/${product.asin} (open it first to find the brand and product name, and fill "product")` : `${product.brand ? product.brand + ' ' : ''}${product.name}`} (${CATEGORY[category] || category}).${product.asin && !unnamed ? ` Amazon ASIN ${product.asin} (https://www.amazon.com/dp/${product.asin}).` : ''}${known.length ? `\nKnown listing pages:\n${known.map((u) => '- ' + u).join('\n')}` : ''}${excl.length ? `\nThese are different products; leave out any page or review about them: ${excl.join('; ')}.` : ''}\nOnly use reviews of this exact product, not other products from the same brand.`, resultSchema: SCHEMAS.research, maxSearch: 10, maxFetch: 10 });
         const r = run.result || {};
         const listings = (r.listings || []).map((l) => ({ ...l, url: verifiedLink(l.url, run) })).filter((l) => l.url && !isExcluded(l.url, l.retailer));
         const excerpts = (r.excerpts || []).map((x) => ({ ...x, url: verifiedLink(x.url, run) })).filter((x) => x.url && x.quote && !isExcluded(x.url, x.quote));
@@ -176,16 +221,18 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         for (const l of listings) { const i = merged.findIndex((m) => m.url === l.url); if (i >= 0) merged[i] = { ...merged[i], ...l }; else merged.push(l); }
         const rated = merged.filter((l) => l.rating && l.review_count);
         const cnt = rated.reduce((a, l) => a + Number(l.review_count), 0);
-        await db.update('plm_review_products', `id=eq.${product.id}`, { listings: merged, researched_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...(cnt ? { published_count: cnt, published_rating: Math.round((rated.reduce((a, l) => a + Number(l.rating) * Number(l.review_count), 0) / cnt) * 100) / 100 } : {}) });
+        const named = unnamed && r.product?.name ? { name: String(r.product.name).trim().slice(0, 160), brand: String(r.product.brand || '').trim().slice(0, 80) || product.brand || null } : {};
+        await db.update('plm_review_products', `id=eq.${product.id}`, { ...named, listings: merged, researched_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...(cnt ? { published_count: cnt, published_rating: Math.round((rated.reduce((a, l) => a + Number(l.rating) * Number(l.review_count), 0) / cnt) * 100) / 100 } : {}) });
         result = { listings, excerpts_saved: excerpts.length, themes: r.themes || [], notes: r.notes || null };
       } else if (action === 'analyze') {
         const isExcluded = excludeMatcher(product.exclude_terms);
         const rows = ((await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta,url&order=reviewed_at.desc.nullslast&limit=2000`)) || []).filter((x) => !isExcluded(x.url, x.title, x.body));
-        if (!rows?.length) throw new Error('No reviews stored for this product yet. Research it, upload a CSV or wait for support tickets to sync first.');
-        const lines = sampleReviews(rows);
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${rows.length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
+        const amz = amazon.promptBlock(product.amazon_insights);
+        if (!rows?.length && !amz) throw new Error('No reviews stored for this product yet. Research it, add its Amazon ASIN, upload a CSV or wait for support tickets to sync first.');
+        const lines = sampleReviews(rows || []);
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${amz ? `\n${amz}\nAmazon's topics cover every Amazon review, so weigh them heavily for shares and scores; use the individual entries below for detail and quotes.\n\n` : ''}${(rows || []).length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The read-out did not finish. Try again.');
-        result = { ...run.result, based_on: lines.length, stored: rows.length };
+        result = { ...run.result, based_on: lines.length, stored: (rows || []).length, amazon: amz ? { asin: product.amazon_insights.asin, from: product.amazon_insights.from, to: product.amazon_insights.to } : undefined };
         await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
       } else {
         const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,published_rating,published_count,price_note&order=is_ours.desc`);
@@ -203,9 +250,9 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
     } catch (e) {
       console.error('[plm-reviews]', e?.status || '', e?.message);
       if (who?.db && runId) await who.db.update('plm_agent_runs', `id=eq.${runId}`, { status: 'failed', error: String(e?.message || e).slice(0, 500), finished_at: new Date().toISOString() }).catch(() => {});
-      return res.status(e?.status && e.status < 500 ? e.status : 200).json({ success: false, error: e?.message || String(e) });
+      return res.status(e?.status && e.status < 500 ? e.status : 200).json({ success: false, error: e?.message || String(e), code: e?.code || undefined });
     }
   });
 };
 
-module.exports._internal = { excludeMatcher, SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY, bvMeta, bvRow };
+module.exports._internal = { cardFromAmazon, isPlaceholder, excludeMatcher, SCHEMAS, sampleReviews, srcFromUrl, ATTRS, CATEGORY, bvMeta, bvRow };
