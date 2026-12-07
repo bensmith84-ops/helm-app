@@ -177,7 +177,7 @@ async function runAdvisor(opts) {
   };
 
   for (let round = 0; round < MAX_ROUNDS && !result; round++) {
-    const r = await create({ model, max_tokens: resultSchema ? 8000 : 10000, system, tools, messages: cur });
+    const r = await create({ model, max_tokens: resultSchema ? 16000 : 10000, system, tools, messages: cur });
     track(r);
     const text = (r.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
     if (r.stop_reason === 'pause_turn') { cur = [...cur, { role: 'assistant', content: r.content }]; finalText += text; continue; }
@@ -198,7 +198,12 @@ async function runAdvisor(opts) {
     finalText += text;
     if (resultSchema && !result) {
       // Ask once more, forcing the structured submission.
-      const r2 = await create({ model, max_tokens: 8000, system, tools, tool_choice: { type: 'tool', name: 'submit_result' }, messages: [...cur, { role: 'assistant', content: r.content }, { role: 'user', content: 'Submit your result now with submit_result, using only what you verified above.' }] });
+      // A reply cut off at max_tokens can end in a half-written tool call; the API rejects a
+      // tool call with no result after it, so only the reply's text goes back.
+      const said = (r.content || []).filter((b) => b.type === 'text' && b.text.trim());
+      const cutOff = r.stop_reason === 'max_tokens';
+      const ask = cutOff ? 'Your last answer was too long and got cut off. Submit your result now with submit_result, more concisely: keep every item, but shorten the wording.' : 'Submit your result now with submit_result, using only what you verified above.';
+      const r2 = await create({ model, max_tokens: 16000, system, tools, tool_choice: { type: 'tool', name: 'submit_result' }, messages: said.length ? [...cur, { role: 'assistant', content: said }, { role: 'user', content: ask }] : appendToLastUser(cur, ask) });
       track(r2);
       const s2 = (r2.content || []).find((b) => b.type === 'tool_use' && b.name === 'submit_result');
       if (s2) result = s2.input || {};
@@ -209,6 +214,14 @@ async function runAdvisor(opts) {
   const text = resultSchema ? finalText : withSources(finalText, sources);
   if (opts.log !== false) console.log(JSON.stringify({ event: 'rd_advisor', mode, task, model, ...usage, sources: sources.size, created: ctx.created.length }));
   return { text, result, model, usage, created: ctx.created, sources: [...sources].map(([url, title]) => ({ url, title })), seenUrls: seen, seenHosts: new Set([...seen].map(host).filter(Boolean)) };
+}
+
+// Add text to the last user turn (the API wants turns to alternate).
+function appendToLastUser(msgs, text) {
+  const last = msgs[msgs.length - 1];
+  if (!last || last.role !== 'user') return [...msgs, { role: 'user', content: text }];
+  const content = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : [...last.content];
+  return [...msgs.slice(0, -1), { role: 'user', content: [...content, { type: 'text', text }] }];
 }
 
 // For structured supplier results: keep a link only if it (or its site) came back from a search or fetch.

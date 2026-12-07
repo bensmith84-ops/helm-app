@@ -283,3 +283,16 @@ test('reviews: sampling keeps low ratings first and stays within budget', () => 
   assert.ok(lines.slice(0, 50).every((l) => /\[[123]★/.test(l)));
   assert.equal(srcFromUrl('https://www.amazon.com/dp/B0'), 'amazon');
 });
+
+test('structured: a reply cut off mid tool call is retried without the half-written call', async () => {
+  const client = scripted([
+    { stop_reason: 'max_tokens', content: [{ type: 'text', text: 'Comparing all products.' }, { type: 'tool_use', id: 'cut', name: 'submit_result', input: {} }] },
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'u', name: 'submit_result', input: { summary: 'ok' } }] },
+  ]);
+  const run = await runAdvisor({ client, db: fakeDb(TABLES()), question: 'opps', task: 'review_opps', resultSchema: { type: 'object', properties: {} }, allowWrites: false, log: false });
+  assert.equal(run.result.summary, 'ok');
+  const retry = client.calls[1].messages;
+  assert.ok(!JSON.stringify(retry).includes('"tool_use"'), 'no dangling tool_use');
+  assert.match(JSON.stringify(retry), /cut off/);
+  assert.equal(client.calls[0].max_tokens, 16000);
+});

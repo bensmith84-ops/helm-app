@@ -76,3 +76,19 @@ test('amazon: SP-API pull reads topics by mentions and by impact, plus trends', 
   assert.ok(calls.some((u) => /customerFeedback\/2024-06-01\/items\/B0GYQ1PXLV\/reviews\/topics\?sortBy=MENTIONS&marketplaceId=ATVPDKIKX0DER/.test(u)));
   for (const k of ['AMAZON_LWA_CLIENT_ID', 'AMAZON_LWA_CLIENT_SECRET', 'AMAZON_SP_REFRESH_TOKEN']) delete process.env[k];
 });
+
+test('amazon: credentials come from Secret Manager on Cloud Run when env is empty', async () => {
+  for (const k of ['AMAZON_LWA_CLIENT_ID', 'AMAZON_LWA_CLIENT_SECRET', 'AMAZON_SP_REFRESH_TOKEN']) delete process.env[k];
+  process.env.K_SERVICE = 'helm-api'; amazon._reset();
+  const vals = { 'amazon-lwa-client-id': 'cid', 'amazon-lwa-client-secret': 'csec', 'amazon-sp-refresh-token': 'rt' };
+  const fetchImpl = async (url) => {
+    if (/metadata/.test(url)) return { ok: true, status: 200, json: async () => ({ access_token: 'g' }) };
+    const name = url.match(/secrets\/([^/]+)\//)[1];
+    return { ok: true, status: 200, json: async () => ({ payload: { data: Buffer.from(vals[name]).toString('base64') } }) };
+  };
+  assert.deepEqual(await amazon.spApiCreds({ fetchImpl }), { client_id: 'cid', client_secret: 'csec', refresh_token: 'rt' });
+  amazon._reset();
+  const missing = async (url) => /metadata/.test(url) ? { ok: true, status: 200, json: async () => ({ access_token: 'g' }) } : { ok: false, status: 404, json: async () => ({}) };
+  assert.equal(await amazon.spApiCreds({ fetchImpl: missing }), null);
+  delete process.env.K_SERVICE; amazon._reset();
+});
