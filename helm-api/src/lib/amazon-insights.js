@@ -91,19 +91,48 @@ function promptBlock(ai) {
 }
 
 // ── Direct pull from SP-API (needs Helm's own developer app) ──
-function spApiConfigured() {
-  return ['AMAZON_LWA_CLIENT_ID', 'AMAZON_LWA_CLIENT_SECRET', 'AMAZON_SP_REFRESH_TOKEN'].every((k) => (process.env[k] || '').trim());
+// Credentials come from env (AMAZON_LWA_CLIENT_ID, AMAZON_LWA_CLIENT_SECRET,
+// AMAZON_SP_REFRESH_TOKEN) or, if those aren't set, straight from Secret Manager
+// (amazon-lwa-client-id, amazon-lwa-client-secret, amazon-sp-refresh-token), so
+// the connection works as soon as the secrets exist, with no redeploy.
+const SECRETS = { client_id: ['AMAZON_LWA_CLIENT_ID', 'amazon-lwa-client-id'], client_secret: ['AMAZON_LWA_CLIENT_SECRET', 'amazon-lwa-client-secret'], refresh_token: ['AMAZON_SP_REFRESH_TOKEN', 'amazon-sp-refresh-token'] };
+let credCache = null;
+async function readSecret(name, fetchImpl) {
+  const { googleToken } = require('./google-jwt');
+  const project = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT || 'helm-496923';
+  const token = await googleToken('https://www.googleapis.com/auth/cloud-platform', { fetchImpl });
+  const r = await fetchImpl(`https://secretmanager.googleapis.com/v1/projects/${project}/secrets/${name}/versions/latest:access`, { headers: { Authorization: `Bearer ${token}` } });
+  if (r.status === 404) return null;
+  if (r.status === 403) { const e = new Error(`Helm can't read the ${name} secret. Give helm-app-runtime@helm-496923.iam.gserviceaccount.com the Secret Manager Secret Accessor role on it.`); e.status = 400; throw e; }
+  if (!r.ok) throw new Error(`Secret Manager ${r.status}`);
+  const j = await r.json();
+  return Buffer.from(j.payload?.data || '', 'base64').toString('utf8').trim() || null;
 }
-async function lwaToken(fetchImpl) {
+async function spApiCreds({ fetchImpl = fetch } = {}) {
+  const env = Object.fromEntries(Object.entries(SECRETS).map(([k, [e]]) => [k, (process.env[e] || '').trim()]));
+  if (Object.values(env).every(Boolean)) return env;
+  if (credCache && credCache.exp > Date.now()) return credCache.value;
+  let value = null;
+  if (process.env.K_SERVICE || process.env.AMAZON_SECRETS_FROM_GSM) {
+    const got = {};
+    for (const [k, [, name]] of Object.entries(SECRETS)) got[k] = await readSecret(name, fetchImpl);
+    value = Object.values(got).every(Boolean) ? got : null;
+  }
+  credCache = { value, exp: Date.now() + (value ? 30 : 2) * 60000 };
+  return value;
+}
+function spApiConfigured() { return Object.values(SECRETS).every(([e]) => (process.env[e] || '').trim()); }
+async function lwaToken(creds, fetchImpl) {
   const r = await fetchImpl('https://api.amazon.com/auth/o2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: process.env.AMAZON_SP_REFRESH_TOKEN.trim(), client_id: process.env.AMAZON_LWA_CLIENT_ID.trim(), client_secret: process.env.AMAZON_LWA_CLIENT_SECRET.trim() }).toString() });
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: creds.refresh_token, client_id: creds.client_id, client_secret: creds.client_secret }).toString() });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw new Error(`Amazon sign-in failed (${j.error_description || j.error || r.status}).`);
+  if (!r.ok || !j.access_token) throw new Error(`Amazon sign-in failed (${j.error_description || j.error || r.status}). Check the three amazon-* secrets.`);
   return j.access_token;
 }
 async function spApiPull(asin, { marketplace = 'US', fetchImpl = fetch } = {}) {
-  if (!spApiConfigured()) { const e = new Error("Amazon isn't connected to Helm yet, so it can't pull this itself. Until it is, ask Claude to pull the ASIN from Helium 10 and use Import Amazon themes."); e.status = 400; e.code = 'not_connected'; throw e; }
-  const token = await lwaToken(fetchImpl);
+  const creds = await spApiCreds({ fetchImpl });
+  if (!creds) { const e = new Error("Amazon isn't connected to Helm yet, so it can't pull this itself. Once the three amazon-* secrets are in Secret Manager it works with no redeploy. Until then, ask Claude to pull the ASIN from Helium 10 and use Import Amazon topics."); e.status = 400; e.code = 'not_connected'; throw e; }
+  const token = await lwaToken(creds, fetchImpl);
   const host = (process.env.AMAZON_SP_HOST || 'https://sellingpartnerapi-na.amazon.com').replace(/\/$/, '');
   const mid = MARKETPLACES[marketplace] || MARKETPLACES.US;
   const get = async (path) => {
@@ -118,4 +147,4 @@ async function spApiPull(asin, { marketplace = 'US', fetchImpl = fetch } = {}) {
   return normalize({ asin, marketplace, topics_mentions: byMentions, topics_star_rating_impact: byImpact, trends }, { source: 'amazon' });
 }
 
-module.exports = { parseAsin, normalize, splitItems, promptBlock, spApiConfigured, spApiPull, MARKETPLACES };
+module.exports = { parseAsin, normalize, splitItems, promptBlock, spApiConfigured, spApiCreds, spApiPull, MARKETPLACES, _reset: () => { credCache = null; } };
