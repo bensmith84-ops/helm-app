@@ -52,15 +52,25 @@ function cardFromAmazon(product, ai) {
   const out = {};
   if (!product.asin) out.asin = ai.asin;
   if (isPlaceholder({ ...product, asin: product.asin || ai.asin }) && ai.item_name) {
-    out.name = ai.item_name.replace(new RegExp(`^${(ai.brand || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[,|:-]?\\s*`, 'i'), '').split(/\s[|,]\s|,\s/)[0].slice(0, 120) || ai.item_name.slice(0, 120);
-    if (ai.brand && !product.brand) out.brand = ai.brand;
+    // "Clean People 100% Plastic-Free Dishwasher Tablets, 60ct, Lemon | ..." → "100% Plastic-Free Dishwasher Tablets"
+    const brandWords = new Set(String(ai.brand || '').toLowerCase().split(/\s+/).filter(Boolean));
+    const words = ai.item_name.split(/\s[|]\s|,\s/)[0].split(/\s+/);
+    while (words.length > 1 && brandWords.has(words[0].toLowerCase().replace(/[^a-z0-9']/g, ''))) words.shift();
+    out.name = words.join(' ').replace(/^[-–:|,\s]+/, '').slice(0, 120) || ai.item_name.slice(0, 120);
+    const b = String(ai.brand || '').trim();
+    if (b && !product.brand) out.brand = b === b.toUpperCase() ? b.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()) : b;
   }
   if (ai.rating != null) {
     const url = `https://www.amazon.com/dp/${ai.asin}`;
     const listings = [...(product.listings || [])];
-    const i = listings.findIndex((l) => /amazon\./.test(l.url || '') && (l.url.includes(ai.asin) || listings.filter((x) => /amazon\./.test(x.url || '')).length === 1));
     const amz = { retailer: 'Amazon', url, rating: ai.rating, review_count: ai.review_count, ...(ai.price ? { price: `$${ai.price.toFixed(2)}` } : {}) };
-    if (i >= 0) listings[i] = { ...listings[i], ...amz, url: listings[i].url }; else listings.push(amz);
+    const same = listings.findIndex((l) => /amazon\./.test(l.url || '') && l.url.toUpperCase().includes(ai.asin));
+    const otherAmazon = listings.some((l) => /amazon\./.test(l.url || '') && l.review_count && !l.url.toUpperCase().includes(ai.asin));
+    // Same ASIN: fresher numbers. Another Amazon listing with a count (e.g. a bigger pack of the
+    // same product, sharing its reviews): leave the card's ratings alone. No Amazon listing: add it.
+    if (same >= 0) listings[same] = { ...listings[same], ...amz, url: listings[same].url };
+    else if (otherAmazon) return out;
+    else listings.push(amz);
     out.listings = listings;
     const rated = listings.filter((l) => l.rating && l.review_count);
     const cnt = rated.reduce((a, l) => a + Number(l.review_count), 0);

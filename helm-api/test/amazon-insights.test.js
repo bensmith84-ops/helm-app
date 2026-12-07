@@ -42,6 +42,8 @@ test('amazon: a card added from just an ASIN takes its name and Amazon listing f
   assert.equal(isPlaceholder(card), true);
   const out = cardFromAmazon(card, { ...ai, brand: 'Earth Breeze' });
   assert.equal(out.brand, 'Earth Breeze');
+  const cp = cardFromAmazon({ name: 'Amazon B0FT6PBCZ4', asin: 'B0FT6PBCZ4', listings: [] }, { ...ai, asin: 'B0FT6PBCZ4', brand: 'THE CLEAN PEOPLE', item_name: 'Clean People 100% Plastic-Free Dishwasher Detergent Tablets, 60ct, Lemon Verbena' });
+  assert.equal(cp.name, '100% Plastic-Free Dishwasher Detergent Tablets'); assert.equal(cp.brand, 'The Clean People');
   assert.match(out.name, /^Dishwasher Detergent Tablets/);
   assert.equal(out.listings[0].url, 'https://www.amazon.com/dp/B0GYQ1PXLV');
   assert.equal(out.published_rating, 4.4);
@@ -50,6 +52,10 @@ test('amazon: a card added from just an ASIN takes its name and Amazon listing f
   const o2 = cardFromAmazon(named, ai);
   assert.equal(o2.name, undefined); assert.equal(o2.asin, 'B0GYQ1PXLV');
   assert.equal(o2.listings.length, 2); assert.equal(o2.listings[0].review_count, 726);
+  // Another ASIN's Amazon listing (same product, different pack) keeps the card's ratings.
+  const other = { name: 'Complete Packs', asin: null, published_rating: 4.77, published_count: 155574, listings: [{ retailer: 'Amazon', url: 'https://www.amazon.com/dp/B01NGTV4J5', rating: 4.8, review_count: 109945 }] };
+  const o3 = cardFromAmazon(other, ai);
+  assert.equal(o3.listings, undefined); assert.equal(o3.published_count, undefined); assert.equal(o3.asin, 'B0GYQ1PXLV');
 });
 
 test('amazon: pulling without SP-API credentials says how to get the data instead', async () => {
