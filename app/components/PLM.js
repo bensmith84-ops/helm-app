@@ -3336,7 +3336,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
   const [selected, setSelected] = useState(null);
   const [loading, setLoading]   = useState(true);
   const [view, setView]         = useState("programs");
-  const [scope, setScope]       = useState("flight");
+  const [scope, setScope]       = useState("all");
   const [layout, _setLayout]    = useState(() => { try { return localStorage.getItem("helm_plm_layout") === "board" ? "board" : "list"; } catch { return "list"; } });
   const setLayout = (v) => { _setLayout(v); try { localStorage.setItem("helm_plm_layout", v); } catch {} };
   const [runwayMode, setRunwayMode] = useState("programs");
