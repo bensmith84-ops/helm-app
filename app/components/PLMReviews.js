@@ -23,6 +23,10 @@ const ago = (d) => { if (!d) return ""; const m = Math.round((Date.now() - new D
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 const scoreCol = (v) => v == null ? "var(--ink4,#9aa)" : v >= 4.2 ? "var(--green)" : v >= 3.4 ? "var(--accent)" : v >= 2.6 ? "var(--amber)" : "var(--coral)";
 const stars = (r) => r == null ? "–" : `${Number(r).toFixed(1)}★`;
+// An ASIN from an ASIN or any Amazon product link.
+export const parseAsin = (v) => { const t = String(v || "").trim(); if (/^[A-Za-z0-9]{10}$/.test(t)) return t.toUpperCase(); const m = t.match(/(?:\/dp\/|\/gp\/product\/|\/product-reviews\/|\/gp\/aw\/d\/|[?&]asin=)([A-Za-z0-9]{10})(?=[/?&#]|$)/i); return m ? m[1].toUpperCase() : null; };
+const amazonUrl = (asin) => `https://www.amazon.com/dp/${asin}`;
+const fmtDate = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "";
 
 const CSS = `
 .rv{flex:1;overflow:auto;padding:16px 24px 40px;display:flex;flex-direction:column;gap:16px;container:rv / inline-size}
@@ -95,6 +99,23 @@ const CSS = `
 .pm-warn{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--amber-soft);color:var(--ink);border-radius:10px;padding:9px 12px;font-size:13px;margin-bottom:10px}.pm-warn span{flex:1;min-width:200px}
 .pm-ok{background:var(--green-soft);border-radius:10px;padding:8px 12px;font-size:13px;margin-bottom:10px}
 .pm.full .pm-summary{font-size:16px}
+.az-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px}.az-h h4{margin:0}.az-h .sp{flex:1}
+.az-sub{font-size:12.5px;color:var(--ink3);margin-bottom:12px;line-height:1.5}
+.az-t{padding:10px 0;border-top:1px solid var(--line)}.az-t:first-child{border-top:none;padding-top:2px}
+.az-th{display:flex;gap:8px;align-items:baseline;font-size:13.5px}.az-th b{flex:1;font-weight:650;min-width:0}
+.az-n{font-size:12px;color:var(--ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.az-imp{font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.az-imp.neg{background:var(--coral-soft);color:var(--coral)}.az-imp.pos{background:var(--green-soft);color:var(--green)}
+.az-cmp{font-size:11.5px;color:var(--ink3);margin-top:2px}
+.az-subs{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}.az-subs span{font-size:11.5px;background:var(--sunken);border-radius:6px;padding:2px 7px;color:var(--ink2)}
+.az-empty{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--ink2)}.az-empty span{flex:1;min-width:220px;line-height:1.5}
+.az-add{display:flex;flex-direction:column;gap:12px}
+.az-big{height:44px;font-size:15px}
+.az-hint{font-size:12.5px;color:var(--ink3);line-height:1.5}
+.az-who{display:flex;gap:6px}
+.az-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.az-row:first-child{border-top:none}
+.az-row small{display:block;font-size:12px;color:var(--ink3)}
+@container rv (max-width:640px){.az-row{grid-template-columns:minmax(0,1fr)}}
 @container rv (max-width:760px){.pm-two,.pm-stats{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){.pm-two,.pm-stats{grid-template-columns:minmax(0,1fr)}}
 @container rv (max-width:760px){.rv{padding:12px 14px 30px}.rv-two{grid-template-columns:minmax(0,1fr)}}
@@ -134,6 +155,16 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
     if (!r.success) setErr(r.error); reload(); return r;
   };
   const analyzed = inCat.filter((p) => p.insights).length;
+  // A card added from an ASIN: Amazon's topics (when Helm is connected), then the web, then a read-out.
+  const fillNew = async (card) => {
+    setBusy((b) => ({ ...b, ["r" + card.id]: true }));
+    if (card.asin) await callReviews({ action: "amazon_pull", product_id: card.id }); // not connected yet → fine, research still runs
+    reload();
+    const r = await callReviews({ action: "research", product_id: card.id });
+    setBusy((b) => ({ ...b, ["r" + card.id]: false })); reload();
+    if (!r.success) { setErr(r.error); return; }
+    await run("a" + card.id, { action: "analyze", product_id: card.id });
+  };
   useEffect(() => { if (products && !products.some((p) => p.category === cat)) { const first = REVIEW_CATS.find(([k]) => counts[k]); if (first) setCat(first[0]); } }, [products]); // eslint-disable-line
 
   if (!products) return <div className="rv"><style>{CSS}</style><div style={{ color: "var(--ink3)", fontSize: 13 }}>Loading reviews…</div></div>;
@@ -145,6 +176,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
       <button className="hw-btn" onClick={() => setModal({ kind: "add" })}><Icon name="plus" size={14} />Add product</button>
       <button className="hw-btn" disabled={busy.suggest} onClick={() => setModal({ kind: "suggest" })}><Icon name="spark" size={14} />Suggest competitors</button>
       <button className="hw-btn" onClick={() => setModal({ kind: "csv" })}><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Upload CSV</button>
+      <button className="hw-btn" onClick={() => setModal({ kind: "amazon" })} title="Import Amazon review topics from a Helium 10 or Amazon Customer Feedback file"><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Import Amazon topics</button>
       <button className="hw-btn primary" disabled={busy.opps || analyzed < 2} title={analyzed < 2 ? "Analyse at least two products first" : ""} onClick={() => run("opps", { action: "opps", category: cat })}><Icon name="target" size={14} />{busy.opps ? "Scanning…" : "Find opportunities"}</button>
     </div>
     {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
@@ -163,7 +195,8 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
       </div>
     </>}
 
-    {modal?.kind === "add" && <ProductForm initial={{ category: cat, is_ours: !!modal.ours }} programs={programs} onClose={() => setModal(null)} onSaved={() => { setModal(null); reload(); }} />}
+    {modal?.kind === "add" && <ProductForm initial={{ category: cat, is_ours: !!modal.ours }} programs={programs} existing={products} onClose={() => setModal(null)} onSaved={(row) => { setModal(null); reload(); if (row?.id) fillNew(row); }} />}
+    {modal?.kind === "amazon" && <AmazonImportModal products={products} cat={cat} onClose={() => setModal(null)} onDone={reload} run={run} />}
     {modal?.kind === "suggest" && <SuggestModal cat={cat} existing={inCat} onClose={() => setModal(null)} onAdded={() => { setModal(null); reload(); }} />}
     {modal?.kind === "csv" && <CsvModal products={inCat} cat={cat} onClose={() => setModal(null)} onDone={() => { reload(); }} />}
     {modal?.kind === "product" && <ProductModal p={(products || []).find((x) => x.id === modal.id)} st={stats[modal.id]} programs={programs} busy={busy} run={run} onClose={() => setModal(null)} onChanged={reload} onOpenProgram={onOpenProgram} />}
@@ -245,6 +278,7 @@ function HookSetup({ onClose }) {
 
 function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
   const ins = p.insights; const working = busy["r" + p.id] || busy["a" + p.id];
+  if (working && !ins && /^Amazon [A-Z0-9]{10}$/.test(p.name)) return <div className={"rv-p" + (p.is_ours ? " ours" : "")}><div className="brand">Amazon · {p.asin}</div><h4>Finding this product…</h4><div style={{ fontSize: 12.8, color: "var(--ink3)" }}>Looking up the listing, collecting reviews and reading them. About two minutes.</div></div>;
   const topNeg = (ins?.complaints || [])[0], topPos = (ins?.praise || [])[0];
   return <div className={"rv-p" + (p.is_ours ? " ours" : "")} role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
     <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
@@ -252,7 +286,7 @@ function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
       {p.published_rating != null && <div style={{ textAlign: "right" }}><div style={{ fontWeight: 750, fontSize: 16 }}>{stars(p.published_rating)}</div><div style={{ fontSize: 11, color: "var(--ink3)" }}>{Number(p.published_count || 0).toLocaleString()} on retailers</div></div>}
     </div>
     <div className="rv-meta">{(() => { const cx = st?.cx_n || 0; const rv = (st?.n || 0) - cx; const rated = st?.rated_n ?? st?.n ?? 0;
-      return <>{rv || !cx ? <span>{rv ? `${rv.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span> : null}{cx ? <span>{cx.toLocaleString()} support tickets</span> : null}{rated ? <span>{Math.round((st.low_n / rated) * 100)}% 1–2★</span> : null}</>; })()}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}</div>
+      return <>{rv || !cx ? <span>{rv ? `${rv.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span> : null}{cx ? <span>{cx.toLocaleString()} support tickets</span> : null}{rated ? <span>{Math.round((st.low_n / rated) * 100)}% 1–2★</span> : null}</>; })()}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}{p.amazon_insights && <span title={`Amazon review topics, ${fmtDate(p.amazon_insights.from)}–${fmtDate(p.amazon_insights.to)}`}>Amazon topics ✓</span>}</div>
     {ins?.summary && <div style={{ fontSize: 12.8, color: "var(--ink2)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{ins.summary}</div>}
     {(topNeg || topPos) && <div className="rv-chips">{topNeg && <Chip t="coral">{topNeg.theme}</Chip>}{topPos && <Chip t="green">{topPos.theme}</Chip>}</div>}
     <div style={{ display: "flex", gap: 6, marginTop: "auto" }} onClick={(e) => e.stopPropagation()}>
@@ -301,35 +335,50 @@ function OppsPanel({ run, busy, products, programs, orgId, user, onStartProgram,
   </>;
 }
 
-function ProductForm({ initial, programs, onClose, onSaved }) {
+function ProductForm({ initial, programs, existing, onClose, onSaved }) {
   const { orgId, user } = useAuth();
   const [f, setF] = useState(() => { const x = { is_ours: false, category: "laundry_sheets", urls: (initial?.listings || []).map((l) => l.url).join("\n"), ...initial }; for (const k of ["name", "brand", "asin", "bv_product_id", "price_note", "program_id"]) x[k] = x[k] ?? ""; x.excl = (initial?.exclude_terms || []).join("\n"); return x; });
-  const [busy, setBusy] = useState(false); const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState(null); const [more, setMore] = useState(false);
+  const editing = !!initial?.id;
+  const asin = parseAsin(f.asin); const asinBad = !!String(f.asin || "").trim() && !asin;
+  const dupe = !editing && asin ? (existing || []).find((p) => p.asin === asin) : null;
+  const canSave = !busy && !asinBad && !dupe && (f.name.trim() || asin);
   const save = async () => {
     setBusy(true); setErr(null);
     const urls = String(f.urls || "").split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
     const prev = initial?.listings || [];
     const listings = urls.map((u) => prev.find((l) => l.url === u) || { retailer: host(u), url: u });
-    const row = { name: f.name.trim(), brand: f.brand.trim() || null, is_ours: !!f.is_ours, category: f.category, asin: f.asin.trim() || null, bv_product_id: f.bv_product_id.trim() || null, program_id: f.program_id || null, price_note: f.price_note || null, listings, exclude_terms: String(f.excl || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean), updated_at: new Date().toISOString() };
-    const q = initial?.id ? supabase.from("plm_review_products").update(row).eq("id", initial.id) : supabase.from("plm_review_products").insert({ ...row, org_id: orgId, created_by: user?.id || null });
-    const { error } = await q; setBusy(false);
-    if (error) setErr(error.message); else onSaved();
+    if (asin && !listings.some((l) => /amazon\./.test(l.url))) listings.unshift({ retailer: "Amazon", url: amazonUrl(asin) });
+    const row = { name: f.name.trim() || `Amazon ${asin}`, brand: f.brand.trim() || null, is_ours: !!f.is_ours, category: f.category, asin: asin || null, bv_product_id: f.bv_product_id.trim() || null, program_id: f.program_id || null, price_note: f.price_note || null, listings, exclude_terms: String(f.excl || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean), updated_at: new Date().toISOString() };
+    const q = editing ? supabase.from("plm_review_products").update(row).eq("id", initial.id) : supabase.from("plm_review_products").insert({ ...row, org_id: orgId, created_by: user?.id || null }).select().single();
+    const { data, error } = await q; setBusy(false);
+    if (error) setErr(error.message); else onSaved(editing ? null : data);
   };
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
-  const body = <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
-    <label className="hw-field"><span>Product name</span><input className="hw-input" value={f.name} onChange={set("name")} placeholder="e.g. Platinum Plus ActionPacs" /></label>
-    <label className="hw-field"><span>Brand</span><input className="hw-input" value={f.brand} onChange={set("brand")} placeholder="e.g. Cascade" /></label>
-    <label className="hw-field"><span>Category</span><select className="hw-input" value={f.category} onChange={set("category")}>{REVIEW_CATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+  const asinNote = asinBad ? <span style={{ color: "var(--coral)" }}>That isn't an ASIN or an Amazon product link.</span> : dupe ? <span style={{ color: "var(--coral)" }}>Already tracked as {dupe.brand ? dupe.brand + " " : ""}{dupe.name}.</span> : asin ? <span style={{ color: "var(--green)" }}>ASIN {asin}</span> : null;
+  const details = <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+    <label className="hw-field"><span>Product name{!editing && asin ? " (optional)" : ""}</span><input className="hw-input" value={f.name} onChange={set("name")} placeholder={asin ? "Found from Amazon if left blank" : "e.g. Platinum Plus ActionPacs"} /></label>
+    <label className="hw-field"><span>Brand</span><input className="hw-input" value={f.brand} onChange={set("brand")} placeholder={asin ? "Found from Amazon if left blank" : "e.g. Cascade"} /></label>
+    {editing && <label className="hw-field"><span>Category</span><select className="hw-input" value={f.category} onChange={set("category")}>{REVIEW_CATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}
     <label className="hw-field"><span>Linked program</span><select className="hw-input" value={f.program_id} onChange={set("program_id")}><option value="">None</option>{(programs || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-    <label className="hw-field"><span>Amazon ASIN</span><input className="hw-input" value={f.asin} onChange={set("asin")} /></label>
+    {editing && <label className="hw-field"><span>Amazon ASIN or link</span><input className="hw-input" value={f.asin} onChange={set("asin")} placeholder="B0… or an amazon.com link" />{asinNote && <small style={{ fontSize: 12 }}>{asinNote}</small>}</label>}
     <label className="hw-field"><span>Bazaarvoice product ID (ours)</span><input className="hw-input" value={f.bv_product_id} onChange={set("bv_product_id")} /></label>
-    <label className="hw-field" style={{ gridColumn: "1/-1" }}><span>Listing pages (one URL per line: Amazon, Walmart, Target, brand site)</span><textarea className="hw-input" rows={3} value={f.urls} onChange={set("urls")} style={{ height: "auto", padding: 8 }} /></label>
+    <label className="hw-field" style={{ gridColumn: "1/-1" }}><span>Other listing pages (one URL per line: Walmart, Target, brand site)</span><textarea className="hw-input" rows={3} value={f.urls} onChange={set("urls")} style={{ height: "auto", padding: 8 }} /></label>
     <label className="hw-field" style={{ gridColumn: "1/-1" }}><span>Leave out (one per line): other products or sites whose reviews shouldn't count here, e.g. an older product with a similar name</span><textarea className="hw-input" rows={2} value={f.excl} onChange={set("excl")} placeholder="Power Pebbles" style={{ height: "auto", padding: 8 }} /></label>
-    <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={!!f.is_ours} onChange={set("is_ours")} />This is an Earth Breeze product</label>
+    {editing && <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={!!f.is_ours} onChange={set("is_ours")} />This is an Earth Breeze product</label>}
     {err && <div style={{ color: "var(--coral)", fontSize: 12.5, gridColumn: "1/-1" }}>{err}</div>}
   </div>;
-  if (initial?.id) return <div>{body}<div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}><button className="hw-btn primary" disabled={busy || !f.name.trim()} onClick={save}>Save changes</button></div></div>;
-  return <Modal title="Add a product to track" onClose={onClose} width={680} footer={<button className="hw-btn primary" disabled={busy || !f.name.trim()} onClick={save}>{busy ? "Saving…" : "Add product"}</button>}>{body}</Modal>;
+  if (editing) return <div>{details}<div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}><button className="hw-btn primary" disabled={!canSave} onClick={save}>Save changes</button></div></div>;
+  return <Modal title="Add a product to track" onClose={onClose} width={680} footer={<button className="hw-btn primary" disabled={!canSave} onClick={save}>{busy ? "Adding…" : asin && !f.name.trim() ? "Add and pull reviews" : "Add product"}</button>}>
+    <div className="az-add">
+      <label className="hw-field"><span>Amazon link or ASIN</span><input className="hw-input az-big" autoFocus value={f.asin} onChange={set("asin")} placeholder="Paste an amazon.com product link, or an ASIN like B0FFVP3QQZ" /></label>
+      <div className="az-hint">{asinNote || "That's all Helm needs. It finds the product's name, ratings and reviews, adds Amazon's review topics, and reads them. No Amazon listing? Fill in the name below instead."}</div>
+      <div className="az-who"><Seg value={f.is_ours ? "ours" : "comp"} options={[["comp", "Competitor"], ["ours", "Earth Breeze"]]} onChange={(v) => setF({ ...f, is_ours: v === "ours" })} />
+        <select className="hw-input" style={{ width: "auto" }} value={f.category} onChange={set("category")} aria-label="Category">{REVIEW_CATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+      {!more ? <button className="rv-link" style={{ alignSelf: "flex-start", fontSize: 13 }} onClick={() => setMore(true)}>{asin ? "Add details (optional)" : "No Amazon listing? Add by name"}</button> : details}
+      {!more && err && <div style={{ color: "var(--coral)", fontSize: 12.5 }}>{err}</div>}
+    </div>
+  </Modal>;
 }
 
 function SuggestModal({ cat, existing, onClose, onAdded }) {
@@ -494,7 +543,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
     <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{expErr || (p.analyzed_at ? `Read-out from ${ago(p.analyzed_at)}` : "Not read yet")}</span>
     <button className="hw-btn" disabled={!ins} title={ins ? "A formatted report to save as PDF" : "Read the reviews first"} onClick={exportReport}><Icon name="download" size={14} />Export report</button>
     <button className="hw-btn" disabled={working} onClick={() => run("r" + p.id, { action: "research", product_id: p.id })}><Icon name="globe" size={14} />{busy["r" + p.id] ? "Researching…" : "Research the web"}</button>
-    <button className="hw-btn primary" disabled={working || !st?.n} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
+    <button className="hw-btn primary" disabled={working || (!st?.n && !p.amazon_insights)} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
   </>}>
     <div className={"pm" + (full ? " full" : "")}>
     <div className="pm-top">
@@ -510,7 +559,8 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
         <div><small>In Helm</small><b>{(st?.n || 0).toLocaleString()}</b><span>{tickets.toLocaleString()} support ticket{tickets === 1 ? "" : "s"} · {other.toLocaleString()} review{other === 1 ? "" : "s"} and web quotes{rated ? ` (${rated} with stars, avg ${stars(st.avg_rating)})` : ""}</span></div>
         <div><small>Read-out</small><b>{ins ? ago(p.analyzed_at) : "—"}</b><span>{ins ? `From ${ins.based_on || "?"} of ${ins.stored || "?"} entries. Shares are estimates.` : "Not read yet"}</span></div>
       </div>
-      {!ins ? <div className="pm-empty">{st?.n ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <>
+      <AmazonTopics p={p} busy={busy} run={run} onChanged={onChanged} onDetails={() => setTab("settings")} />
+      {!ins ? <div className="pm-empty">{st?.n || p.amazon_insights ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <>
         <p className="pm-summary">{ins.summary}</p>
         <div className="pm-two">
           <section className="pm-card"><h4>Complaints</h4>{(ins.complaints || []).map((c, i) => <Theme key={i} c={c} col="var(--coral)" />)}</section>
@@ -564,4 +614,112 @@ function Theme({ c, col }) {
     {c.share != null && <div className="pm-meter thin"><i style={{ width: `${Math.min(100, c.share)}%`, background: col }} /></div>}
     {(c.quotes || []).slice(0, 2).map((q, i) => <div key={i} className="rv-q">"{q}"</div>)}
   </div>;
+}
+
+// ───────── Amazon review topics ─────────
+// Amazon's own analysis of every review of the ASIN over six months (Customer Feedback
+// API, directly or through Helium 10): what customers raise, how often, and how much
+// it moves the star rating.
+function AmazonTopics({ p, busy, run, onChanged, onDetails }) {
+  const [msg, setMsg] = useState(null); const [imp, setImp] = useState(false);
+  const ai = p.amazon_insights;
+  const pull = async () => { setMsg(null); const r = await run("z" + p.id, { action: "amazon_pull", product_id: p.id }); setMsg(r.success ? null : r.error); };
+  if (!ai) return <section className="pm-card">
+    <div className="az-h"><h4>Amazon review topics</h4></div>
+    {!p.asin ? <div className="az-empty"><span>Add this product's Amazon link or ASIN to see what all its Amazon reviews say: the topics customers raise, how often, and how much each moves the star rating.</span><button className="hw-btn sm" onClick={onDetails}>Add Amazon link</button></div>
+      : <div className="az-empty"><span>Linked to <a href={amazonUrl(p.asin)} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{p.asin}</a>. Pull Amazon's topics, or import a Helium 10 file.</span><button className="hw-btn sm" disabled={busy["z" + p.id]} onClick={pull}>{busy["z" + p.id] ? "Pulling…" : "Pull from Amazon"}</button><button className="hw-btn sm" onClick={() => setImp(true)}>Import file</button></div>}
+    {msg && <div style={{ fontSize: 12.5, color: "var(--ink2)", marginTop: 8 }}>{msg}</div>}
+    {imp && <AmazonImportModal products={[p]} cat={p.category} fixed={p} onClose={() => setImp(false)} onDone={onChanged} run={run} />}
+  </section>;
+  const src = ai.source === "amazon" ? "Amazon" : "Amazon, via Helium 10";
+  return <section className="pm-card">
+    <div className="az-h"><h4>Amazon review topics <span>{src}</span></h4><span className="sp" />
+      <button className="hw-btn ghost sm" disabled={busy["z" + p.id]} onClick={pull} title="Pull the latest from Amazon">{busy["z" + p.id] ? "Pulling…" : "Refresh"}</button><button className="hw-btn ghost sm" onClick={() => setImp(true)}>Import file</button></div>
+    <div className="az-sub">Every Amazon review of <a href={amazonUrl(ai.asin)} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{ai.asin}</a>{ai.from ? `, ${fmtDate(ai.from)} to ${fmtDate(ai.to)}` : ""}{ai.rating ? ` · ${stars(ai.rating)} from ${Number(ai.review_count || 0).toLocaleString()} ratings` : ""}. Amazon groups what reviews say into topics. The % is the share of complaining (or praising) reviews that raise it, and the ★ figure is how much the topic moves the product's star rating.{p.amazon_insights_at ? ` Updated ${ago(p.amazon_insights_at)}.` : ""}</div>
+    {msg && <div style={{ fontSize: 12.5, color: "var(--ink2)", marginBottom: 8 }}>{msg}</div>}
+    <div className="pm-two">
+      <div><div style={{ fontSize: 12, fontWeight: 700, color: "var(--coral)", marginBottom: 6 }}>COMPLAINTS</div>{ai.negative.slice(0, 6).map((t) => <AzTopic key={t.topic} t={t} neg />)}</div>
+      <div><div style={{ fontSize: 12, fontWeight: 700, color: "var(--green)", marginBottom: 6 }}>PRAISE</div>{ai.positive.slice(0, 6).map((t) => <AzTopic key={t.topic} t={t} />)}</div>
+    </div>
+    {imp && <AmazonImportModal products={[p]} cat={p.category} fixed={p} onClose={() => setImp(false)} onDone={onChanged} run={run} />}
+  </section>;
+}
+function AzTopic({ t, neg }) {
+  const col = neg ? "var(--coral)" : "var(--green)";
+  // Amazon reports one star effect per topic for both sides, so only show it where it points the way of the side.
+  const imp = t.impact != null && (neg ? t.impact < 0 : t.impact > 0) ? t.impact : null;
+  return <div className="az-t">
+    <div className="az-th"><b>{t.topic}</b>
+      {imp != null && <span className={"az-imp " + (neg ? "neg" : "pos")} title={neg ? "How much this pulls the star rating down" : "How much this lifts the star rating"}>{imp > 0 ? "+" : ""}{imp.toFixed(2)}★</span>}
+      <span className="az-n">{t.share != null ? `${Math.round(t.share)}%` : ""}{t.mentions != null ? ` · ${t.mentions.toLocaleString()} reviews` : ""}</span></div>
+    {t.share != null && <div className="pm-meter thin"><i style={{ width: `${Math.min(100, t.share)}%`, background: col }} /></div>}
+    {(t.snippets || []).slice(0, 2).map((q, i) => <div key={i} className="rv-q" style={{ marginTop: 6 }}>"{q}"</div>)}
+    {(t.subtopics || []).length > 1 && <div className="az-subs">{t.subtopics.slice(0, 3).map((x) => <span key={x.name}>{x.name}{x.mentions ? ` · ${x.mentions}` : ""}</span>)}</div>}
+  </div>;
+}
+
+// Import Amazon review topics (a Helium 10 review analysis, or Customer Feedback API
+// JSON): one file can hold several products; each is matched to a card by ASIN, or
+// picked, or added as a new card.
+function azItems(raw) {
+  const list = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [raw];
+  return list.map((x) => x?.data && (x.data.topics_mentions || x.data.asin) ? x.data : x).filter((x) => x && typeof x === "object").map((d) => {
+    const tm = d.topics_mentions || d.topics_star_rating_impact || {};
+    return { data: d, asin: parseAsin(d.asin || tm.asin), name: tm.itemName || d.listing?.title || "", brand: d.listing?.brand || "", rating: d.listing?.rating, count: d.listing?.review_count };
+  }).filter((x) => x.asin);
+}
+const words = (v) => new Set(String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length > 2));
+function guessCard(it, cards) {
+  const byAsin = cards.find((c) => c.asin === it.asin); if (byAsin) return byAsin.id;
+  const iw = words(`${it.brand} ${it.name}`); let best = null, bestS = 0;
+  for (const c of cards) { if (c.asin) continue; const cw = words(`${c.brand || ""} ${c.name}`); if (!cw.size) continue; const brandHit = c.brand && iw.has(String(c.brand).toLowerCase().split(/\s+/)[0]); const inter = [...cw].filter((w) => iw.has(w)).length; const sc = (brandHit ? 1 : 0) + inter / cw.size; if (sc > bestS) { bestS = sc; best = c; } }
+  return bestS >= 1.5 ? best.id : "new";
+}
+function AmazonImportModal({ products, cat, fixed, onClose, onDone, run }) {
+  const { orgId, user } = useAuth();
+  const cards = (products || []).filter((c) => fixed || c.category === cat);
+  const [items, setItems] = useState(null); const [map, setMap] = useState({}); const [err, setErr] = useState(null); const [busy, setBusy] = useState(false); const [log, setLog] = useState([]); const [read, setRead] = useState(true);
+  const load = async (file) => {
+    setErr(null); setLog([]);
+    try {
+      const list = azItems(JSON.parse(await file.text()));
+      if (!list.length) { setErr("No Amazon review topics in that file."); return; }
+      setItems(list); setMap(Object.fromEntries(list.map((it) => [it.asin, fixed ? (list.length === 1 || it.asin === fixed.asin ? fixed.id : "skip") : guessCard(it, cards)])));
+    } catch { setErr("That file isn't JSON. Export the Helium 10 review analysis (or Amazon's Customer Feedback response) as JSON."); }
+  };
+  const go = async () => {
+    setBusy(true); const out = []; const toRead = [];
+    for (const it of items) {
+      let id = map[it.asin]; if (!id || id === "skip") continue;
+      if (id === "new") {
+        const { data, error } = await supabase.from("plm_review_products").insert({ org_id: orgId, created_by: user?.id || null, name: `Amazon ${it.asin}`, brand: it.brand || null, category: cat, is_ours: /earth ?breeze/i.test(`${it.brand} ${it.name}`), asin: it.asin, listings: [] }).select().single();
+        if (error) { out.push(`${it.asin}: ${error.message}`); setLog([...out]); continue; }
+        id = data.id;
+      }
+      const card = cards.find((c) => c.id === id);
+      const r = await callReviews({ action: "amazon_import", product_id: id, data: it.data, source: "helium10", relink: !!card?.asin && card.asin !== it.asin });
+      out.push(r.success ? `${card ? (card.brand ? card.brand + " " : "") + card.name : it.brand + " (new card)"}: ${r.negative} complaint and ${r.positive} praise topics` : `${it.asin}: ${r.error}`);
+      if (r.success) toRead.push(id);
+      setLog([...out]);
+    }
+    onDone?.();
+    if (read && toRead.length) { out.push(`Reading ${toRead.length} card${toRead.length === 1 ? "" : "s"} again with the new topics…`); setLog([...out]); await Promise.all(toRead.map((id) => run("a" + id, { action: "analyze", product_id: id }))); out.push("Done."); setLog([...out]); }
+    setBusy(false); onDone?.();
+  };
+  const ready = items && Object.values(map).some((v) => v && v !== "skip");
+  return <Modal title="Import Amazon review topics" onClose={onClose} width={760} footer={items && !log.length ? <><label style={{ flex: 1, display: "flex", gap: 6, alignItems: "center", fontSize: 13 }}><input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} />Read the reviews again afterwards</label><button className="hw-btn primary" disabled={busy || !ready} onClick={go}>Import</button></> : log.length && !busy ? <button className="hw-btn primary" onClick={onClose}>Done</button> : null}>
+    {!items ? <div className="az-add">
+      <p style={{ margin: 0, fontSize: 13, color: "var(--ink2)", lineHeight: 1.5 }}>A Helium 10 review analysis (JSON) for one product or several. Ask Claude to "pull the Amazon review topics for these ASINs from Helium 10" and drop the file here. Each product is matched to its card by ASIN.</p>
+      <input type="file" accept=".json,application/json" onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} aria-label="Amazon topics file" />
+      {err && <div style={{ color: "var(--coral)", fontSize: 12.5 }}>{err}</div>}
+    </div> : log.length ? <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>{log.map((l, i) => <div key={i}>{l}</div>)}</div> : <div>
+      {items.map((it) => <div key={it.asin} className="az-row">
+        <div style={{ minWidth: 0 }}><b style={{ fontSize: 13.5 }}>{it.name ? it.name.slice(0, 90) : it.asin}</b><small>{it.asin}{it.rating ? ` · ${stars(it.rating)} from ${Number(it.count || 0).toLocaleString()} ratings` : ""}</small></div>
+        <select className="hw-input" value={map[it.asin] || "skip"} onChange={(e) => setMap({ ...map, [it.asin]: e.target.value })} aria-label={`Card for ${it.asin}`}>
+          {!fixed && <option value="new">Add as a new card</option>}<option value="skip">Skip</option>
+          {cards.map((c) => <option key={c.id} value={c.id}>{c.brand ? c.brand + " " : ""}{c.name}{c.asin && c.asin !== it.asin ? ` (linked to ${c.asin})` : ""}</option>)}
+        </select>
+      </div>)}
+    </div>}
+  </Modal>;
 }
