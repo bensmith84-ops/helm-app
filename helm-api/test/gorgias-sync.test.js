@@ -105,3 +105,21 @@ test('gorgias: classifier output sent as JSON text is still read', async () => {
   const r = await classifyBatch(client, [{ ticket_id: 1, msgs: [{ text: 'tabs not dissolving' }] }], []);
   assert.equal(r.out.length, 1); assert.equal(r.out[0].category, 'dish_tabs');
 });
+
+test('gorgias: product-level card matching', () => {
+  const { pickCard } = _internal;
+  const cards = [
+    { id: 'sheets', name: 'Laundry Detergent Sheets Fresh Scent', category: 'laundry_sheets' },
+    { id: 'sheets-ff', name: 'Laundry Detergent Sheets Fragrance Free', category: 'laundry_sheets' },
+    { id: 'washer', name: 'Washing Machine Cleaner Tablets Fragrance-Free 1 Year Supply (24 tablets)', category: 'other' },
+  ];
+  const t = (category, product) => ({ product_feedback: true, category, product });
+  // a named category still falls back to its card
+  assert.equal(pickCard(t('laundry_sheets', 'sheets'), cards), 'sheets');
+  // 'other' only matches the product the customer names
+  assert.equal(pickCard(t('other', 'washing machine cleaner'), cards), 'washer');
+  assert.equal(pickCard(t('other', 'washer cleaning tablets'), cards), 'washer');
+  assert.equal(pickCard(t('other', 'Earth Breeze washer tabs'), cards), 'washer');
+  for (const p of ['dryer sheets', 'coffee machine cleaner', 'fragrance free products', 'Earth Breeze', null]) assert.equal(pickCard(t('other', p), cards), null, p);
+  assert.equal(pickCard({ product_feedback: false, category: 'other', product: 'washing machine cleaner' }, cards), null);
+});
