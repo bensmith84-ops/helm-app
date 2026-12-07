@@ -114,8 +114,14 @@ test('gorgias: product-level card matching', () => {
     { id: 'washer', name: 'Washing Machine Cleaner Tablets Fragrance-Free 1 Year Supply (24 tablets)', category: 'other' },
   ];
   const t = (category, product) => ({ product_feedback: true, category, product });
-  // a named category still falls back to its card
+  // named categories: the customer has to name the product
   assert.equal(pickCard(t('laundry_sheets', 'sheets'), cards), 'sheets');
+  assert.equal(pickCard(t('laundry_sheets', 'fragrance free'), cards), 'sheets-ff');
+  assert.equal(pickCard(t('laundry_sheets', 'Earth Breeze detergent sheets'), cards), 'sheets');
+  assert.equal(pickCard(t('laundry_sheets', 'dryer sheets'), cards), null);
+  for (const p of ['Earth Breeze', 'your products', 'subscription', '', null]) assert.equal(pickCard(t('laundry_sheets', p), cards), null, p);
+  assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'subscription_shipping' }, cards), null);
+  assert.equal(pickCard(t('dish_tabs', 'dishwasher tabs'), cards), null); // no card of ours in that category
   // 'other' only matches the product the customer names
   assert.equal(pickCard(t('other', 'washing machine cleaner'), cards), 'washer');
   assert.equal(pickCard(t('other', 'washer cleaning tablets'), cards), 'washer');

@@ -241,7 +241,7 @@ function SupportStrip({ orgId, cat, hasOurs, onAddOurs, onSynced }) {
         {!hasOurs && <>{" "}— <button className="rv-link" onClick={onAddOurs}>add our product</button> to see them on a card.</>}</div>
         : total ? <div style={{ color: "var(--ink3)" }}>None about {CAT_LABEL[cat].toLowerCase()} yet.</div> : null}
       {(msg || r.error) && <div style={{ color: "var(--coral)" }}>{msg || r.error}</div>}
-      {!msg && !r.error && r.rate_limited && <div style={{ color: "var(--ink3)" }}>Gorgias was busy, so this run read less. The next run carries on.</div>}
+      {!msg && !r.error && !!r.rate_limited && <div style={{ color: "var(--ink3)" }}>Gorgias was busy, so this run read less. The next run carries on.</div>}
     </div>
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
       <button className="hw-btn" onClick={() => setHook(true)}>Live tickets setup</button>

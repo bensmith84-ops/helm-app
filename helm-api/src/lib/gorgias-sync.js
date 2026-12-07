@@ -246,31 +246,52 @@ async function classifyPending(pool, orgId, { client, deadline, maxTickets }) {
   return { classified: done, product_feedback: feedback, model, usage };
 }
 
-// Match product feedback to one of our cards. A named category (laundry sheets,
-// dish tabs...) maps to that category's card, preferring the best name match.
-// 'other' is a catch-all (dryer sheets, account-level complaints, products we
-// don't track), so there a ticket only lands on a card when the product the
-// customer names is that card's product: at least one distinctive word in
-// common and none that points at something else ("coffee machine cleaner" is
-// not the washing machine cleaner). Brand-level tickets stay off every card.
-const STOP = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'earth', 'breeze', 'product', 'products', 'item', 'items',
-  'pack', 'packs', 'box', 'boxes', 'bag', 'bags', 'supply', 'year', 'month', 'months', 'count', 'tablet', 'tablets', 'tabs', 'tab',
-  'fragrance', 'free', 'unscented', 'scent', 'scented', 'fresh', 'original', 'new', 'old', 'version', 'subscription', 'order', 'laundry']);
-const SYN = { washer: 'washing', wash: 'washing', machines: 'machine', cleaners: 'cleaner', cleaning: 'cleaner', clean: 'cleaner' };
-function words(t) {
-  return [...new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).map((w) => SYN[w] || w).filter((w) => w.length > 2 && !STOP.has(w) && !/^\d+$/.test(w)))];
+// Match product feedback to one of our cards. A ticket only lands on a card when
+// it is about that product: the customer has to name it. Brand-level tickets
+// (no product named, just "Earth Breeze" or "your products") and subscription or
+// shipping complaints stay off every card.
+//  - named categories: the product named must use the category's own words
+//    ("sheets", "dishwasher tabs") or share a word with the card's name
+//    ("Fragrance Free"), and must not point at something else ("dryer sheets");
+//  - 'other' is a catch-all (products we don't track), so there the product
+//    named must share a distinctive word with the card and have none that points
+//    elsewhere ("coffee machine cleaner" is not the washing machine cleaner).
+const BRAND = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'their', 'all', 'any', 'earth', 'breeze', 'product', 'products',
+  'item', 'items', 'stuff', 'order', 'orders', 'subscription', 'subscriptions', 'box', 'boxes', 'pack', 'packs', 'bag', 'bags']);
+const STOP = new Set([...BRAND, 'supply', 'year', 'month', 'months', 'count', 'tablet', 'tablets', 'tabs', 'tab',
+  'fragrance', 'free', 'unscented', 'scent', 'scented', 'fresh', 'original', 'new', 'old', 'version', 'laundry']);
+const SYN = { washer: 'washing', wash: 'washing', machines: 'machine', cleaners: 'cleaner', cleaning: 'cleaner', clean: 'cleaner',
+  sheet: 'sheets', tablet: 'tablets', tab: 'tabs', pod: 'pods', stains: 'stain', toilets: 'toilet', boosters: 'booster', surfaces: 'surface' };
+const CAT_WORDS = {
+  laundry_sheets: ['sheets', 'detergent', 'laundry', 'strips'],
+  dish_tabs: ['dish', 'dishes', 'dishwasher', 'tabs', 'tablets', 'pods'],
+  stain_remover: ['stain', 'remover', 'pretreat', 'pretreater'],
+  toilet: ['toilet', 'bowl'],
+  multi_surface: ['surface', 'multi', 'spray', 'countertop', 'kitchen'],
+  scent_booster: ['booster', 'beads', 'crystals'],
+};
+const CAT_NOT = { laundry_sheets: ['dryer'], dish_tabs: ['rinse'] };
+function tokens(t, stop) {
+  return [...new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).map((w) => SYN[w] || w).filter((w) => w.length > 2 && !stop.has(w) && !/^\d+$/.test(w)))];
 }
+const words = (t) => tokens(t, STOP);
 function pickCard(ticket, cards) {
-  if (!ticket.product_feedback || !ticket.category) return null;
+  if (!ticket.product_feedback || !ticket.category || ticket.issue === 'subscription_shipping') return null;
+  const named = tokens(ticket.product, BRAND);
+  if (!named.length) return null; // brand-level: no product named
   const pool = cards.filter((c) => c.category === ticket.category);
   if (!pool.length) return null;
-  const tw = words(ticket.product);
-  const scored = pool.map((c, i) => { const cw = new Set(words(c.name)); const hit = tw.filter((w) => cw.has(w)).length; return { c, i, hit, miss: tw.length - hit }; });
   if (ticket.category === 'other') {
-    const ok = scored.filter((x) => x.hit > 0 && x.miss === 0).sort((a, b) => b.hit - a.hit || a.i - b.i);
+    const tw = words(ticket.product);
+    const ok = pool.map((c, i) => { const cw = new Set(words(c.name)); const hit = tw.filter((w) => cw.has(w)).length; return { c, i, hit, miss: tw.length - hit }; })
+      .filter((x) => x.hit > 0 && x.miss === 0).sort((a, b) => b.hit - a.hit || a.i - b.i);
     return ok.length ? ok[0].c.id : null;
   }
-  scored.sort((a, b) => b.hit - a.hit || a.i - b.i);
+  if ((CAT_NOT[ticket.category] || []).some((w) => named.includes(w))) return null;
+  const catHit = (CAT_WORDS[ticket.category] || []).some((w) => named.includes(w));
+  const scored = pool.map((c, i) => { const cw = new Set(tokens(c.name, BRAND)); return { c, i, hit: named.filter((w) => cw.has(w)).length }; })
+    .sort((a, b) => b.hit - a.hit || a.i - b.i);
+  if (!catHit && !scored[0].hit) return null;
   return scored[0].c.id;
 }
 
@@ -279,7 +300,7 @@ async function publish(pool, orgId, appBase) {
   const cards = (await pool.query(
     `SELECT id, name, category FROM plm_review_products WHERE org_id = $1 AND is_ours ORDER BY created_at`, [orgId])).rows;
   const tix = (await pool.query(
-    `SELECT ticket_id, product_feedback, category, product, card_id FROM plm_support_tickets
+    `SELECT ticket_id, product_feedback, category, product, issue, card_id FROM plm_support_tickets
       WHERE org_id = $1 AND source = $2 AND (product_feedback OR card_id IS NOT NULL)`, [orgId, SOURCE])).rows;
   const changes = [];
   for (const t of tix) { const card = pickCard(t, cards); if ((t.card_id || null) !== card) changes.push({ ticket_id: String(t.ticket_id), card }); }
