@@ -25,6 +25,10 @@ const scoreCol = (v) => v == null ? "var(--ink4,#9aa)" : v >= 4.2 ? "var(--green
 const stars = (r) => r == null ? "–" : `${Number(r).toFixed(1)}★`;
 // An ASIN from an ASIN or any Amazon product link.
 export const parseAsin = (v) => { const t = String(v || "").trim(); if (/^[A-Za-z0-9]{10}$/.test(t)) return t.toUpperCase(); const m = t.match(/(?:\/dp\/|\/gp\/product\/|\/product-reviews\/|\/gp\/aw\/d\/|[?&]asin=)([A-Za-z0-9]{10})(?=[/?&#]|$)/i); return m ? m[1].toUpperCase() : null; };
+// Roughly how many Amazon reviews sit behind the topics: Amazon gives each topic's
+// mentions and its share of that side's reviews, so mentions ÷ share ≈ reviews.
+export const azReviews = (ai) => { if (!ai) return null; const side = (list) => Math.max(0, ...(list || []).filter((t) => t.mentions && t.share).map((t) => t.mentions / (t.share / 100))); const n = Math.round(side(ai.negative) + side(ai.positive)); return n || null; };
+const approx = (n) => n == null ? "" : n >= 1000 ? `~${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `~${n}`;
 const amazonUrl = (asin) => `https://www.amazon.com/dp/${asin}`;
 const fmtDate = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "";
 
@@ -286,7 +290,7 @@ function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
       {p.published_rating != null && <div style={{ textAlign: "right" }}><div style={{ fontWeight: 750, fontSize: 16 }}>{stars(p.published_rating)}</div><div style={{ fontSize: 11, color: "var(--ink3)" }}>{Number(p.published_count || 0).toLocaleString()} on retailers</div></div>}
     </div>
     <div className="rv-meta">{(() => { const cx = st?.cx_n || 0; const rv = (st?.n || 0) - cx; const rated = st?.rated_n ?? st?.n ?? 0;
-      return <>{rv || !cx ? <span>{rv ? `${rv.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span> : null}{cx ? <span>{cx.toLocaleString()} support tickets</span> : null}{rated ? <span>{Math.round((st.low_n / rated) * 100)}% 1–2★</span> : null}</>; })()}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}{p.amazon_insights && <span title={`Amazon review topics, ${fmtDate(p.amazon_insights.from)}–${fmtDate(p.amazon_insights.to)}`}>Amazon topics ✓</span>}</div>
+      return <>{rv || !cx ? <span>{rv ? `${rv.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span> : null}{cx ? <span>{cx.toLocaleString()} support tickets</span> : null}{rated ? <span>{Math.round((st.low_n / rated) * 100)}% 1–2★</span> : null}</>; })()}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}{p.amazon_insights && <span title={`Amazon's topics from about ${azReviews(p.amazon_insights) || "?"} Amazon reviews, ${fmtDate(p.amazon_insights.from)}–${fmtDate(p.amazon_insights.to)}`}>Amazon topics · {approx(azReviews(p.amazon_insights))} reviews</span>}</div>
     {ins?.summary && <div style={{ fontSize: 12.8, color: "var(--ink2)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{ins.summary}</div>}
     {(topNeg || topPos) && <div className="rv-chips">{topNeg && <Chip t="coral">{topNeg.theme}</Chip>}{topPos && <Chip t="green">{topPos.theme}</Chip>}</div>}
     <div style={{ display: "flex", gap: 6, marginTop: "auto" }} onClick={(e) => e.stopPropagation()}>
@@ -547,7 +551,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
   </>}>
     <div className={"pm" + (full ? " full" : "")}>
     <div className="pm-top">
-      <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `Reviews${st?.n ? ` (${st.n})` : ""}`], ["lab", "Lab"], ["settings", "Details"]]} onChange={setTab} />
+      <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `In Helm${st?.n ? ` (${st.n})` : ""}`], ["lab", "Lab"], ["settings", "Details"]]} onChange={setTab} />
       {p.is_ours && <Chip t="teal">Ours</Chip>}{prog && <button className="hw-btn ghost sm" onClick={() => onOpenProgram(prog)}>Program: {prog.name}</button>}
       <span style={{ flex: 1 }} />
       <span className="pm-links">{(p.listings || []).slice(0, 4).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">{l.retailer || host(l.url)}{l.rating ? ` ${stars(l.rating)}` : ""}</a>)}</span>
@@ -555,9 +559,9 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
 
     {tab === "readout" && <>
       <div className="pm-stats">
-        <div><small>Retailer rating</small><b>{p.published_rating != null ? stars(p.published_rating) : "—"}</b><span>{p.published_rating != null ? `${Number(p.published_count || 0).toLocaleString()} ratings on the listing pages` : "Research the web to find it"}</span></div>
-        <div><small>In Helm</small><b>{(st?.n || 0).toLocaleString()}</b><span>{tickets.toLocaleString()} support ticket{tickets === 1 ? "" : "s"} · {other.toLocaleString()} review{other === 1 ? "" : "s"} and web quotes{rated ? ` (${rated} with stars, avg ${stars(st.avg_rating)})` : ""}</span></div>
-        <div><small>Read-out</small><b>{ins ? ago(p.analyzed_at) : "—"}</b><span>{ins ? `From ${ins.based_on || "?"} of ${ins.stored || "?"} entries. Shares are estimates.` : "Not read yet"}</span></div>
+        <div><small>Retailer rating</small><b>{p.published_rating != null ? stars(p.published_rating) : "—"}</b><span>{p.published_rating != null ? (() => { const rated = (p.listings || []).filter((l) => l.review_count); const amz = rated.find((l) => /amazon\./.test(l.url || "")); return `Star ratings only, ${Number(p.published_count || 0).toLocaleString()} across ${rated.length || "the"} listing page${rated.length === 1 ? "" : "s"}${amz && rated.length > 1 ? ` (Amazon ${Number(amz.review_count).toLocaleString()})` : ""}. No review text is read for this.`; })() : "Research the web to find it"}</span></div>
+        <div><small>Stored in Helm</small><b>{(st?.n || 0).toLocaleString()}</b><span>{tickets.toLocaleString()} support ticket{tickets === 1 ? "" : "s"} · {other.toLocaleString()} review{other === 1 ? "" : "s"} and web quotes{rated ? ` (${rated} with stars, avg ${stars(st.avg_rating)})` : ""}</span></div>
+        <div><small>Read-out</small><b>{ins ? ago(p.analyzed_at) : "—"}</b><span>{ins ? `Based on ${ins.based_on || 0} of the ${ins.stored || 0} entries in Helm${ins.amazon || p.amazon_insights ? ` and Amazon's topics (${approx(azReviews(p.amazon_insights))} Amazon reviews)` : ""}. Shares are estimates.` : "Not read yet"}</span></div>
       </div>
       <AmazonTopics p={p} busy={busy} run={run} onChanged={onChanged} onDetails={() => setTab("settings")} />
       {!ins ? <div className="pm-empty">{st?.n || p.amazon_insights ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <>
@@ -635,7 +639,7 @@ function AmazonTopics({ p, busy, run, onChanged, onDetails }) {
   return <section className="pm-card">
     <div className="az-h"><h4>Amazon review topics <span>{src}</span></h4><span className="sp" />
       <button className="hw-btn ghost sm" disabled={busy["z" + p.id]} onClick={pull} title="Pull the latest from Amazon">{busy["z" + p.id] ? "Pulling…" : "Refresh"}</button><button className="hw-btn ghost sm" onClick={() => setImp(true)}>Import file</button></div>
-    <div className="az-sub">Every Amazon review of <a href={amazonUrl(ai.asin)} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{ai.asin}</a>{ai.from ? `, ${fmtDate(ai.from)} to ${fmtDate(ai.to)}` : ""}{ai.rating ? ` · ${stars(ai.rating)} from ${Number(ai.review_count || 0).toLocaleString()} ratings` : ""}. Amazon groups what reviews say into topics. The % is the share of complaining (or praising) reviews that raise it, and the ★ figure is how much the topic moves the product's star rating.{p.amazon_insights_at ? ` Updated ${ago(p.amazon_insights_at)}.` : ""}</div>
+    <div className="az-sub"><b style={{ color: "var(--ink2)" }}>Amazon only: about {(azReviews(ai) || 0).toLocaleString()} reviews</b> of <a href={amazonUrl(ai.asin)} target="_blank" rel="noreferrer" style={{ color: "var(--accent-ink)" }}>{ai.asin}</a>{ai.from ? ` written ${fmtDate(ai.from)} to ${fmtDate(ai.to)}` : ""}, analysed by Amazon{ai.rating ? ` (the listing has ${stars(ai.rating)} from ${Number(ai.review_count || 0).toLocaleString()} ratings all-time)` : ""}. Amazon groups what reviews say into topics. The % is the share of complaining (or praising) reviews that raise it, and the ★ figure is how much the topic moves the product's star rating.{p.amazon_insights_at ? ` Updated ${ago(p.amazon_insights_at)}.` : ""}</div>
     {msg && <div style={{ fontSize: 12.5, color: "var(--ink2)", marginBottom: 8 }}>{msg}</div>}
     <div className="pm-two">
       <div><div style={{ fontSize: 12, fontWeight: 700, color: "var(--coral)", marginBottom: 6 }}>COMPLAINTS</div>{ai.negative.slice(0, 6).map((t) => <AzTopic key={t.topic} t={t} neg />)}</div>

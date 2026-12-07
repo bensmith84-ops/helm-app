@@ -79,6 +79,12 @@ function cardFromAmazon(product, ai) {
   return out;
 }
 
+// Amazon topics, short, for comparing brands.
+function amazonSummary(ai) {
+  const t = (x) => ({ topic: x.topic, share: x.share != null ? Math.round(x.share) : null, impact: x.impact, quote: x.snippets?.[0] });
+  return { asin: ai.asin, rating: ai.rating, ratings: ai.review_count, from: ai.from, to: ai.to, complaints: ai.negative.slice(0, 6).map(t), praise: ai.positive.slice(0, 6).map(t) };
+}
+
 const hash = (...parts) => crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 20);
 const srcFromUrl = (u) => { const h = (() => { try { return new URL(u).hostname; } catch { return ''; } })(); return /amazon\./.test(h) ? 'amazon' : /walmart\./.test(h) ? 'walmart' : /target\./.test(h) ? 'target' : 'web'; };
 const clip = (t, k) => (t && t.length > k ? t.slice(0, k) + '…' : t || '');
@@ -245,11 +251,11 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         result = { ...run.result, based_on: lines.length, stored: (rows || []).length, amazon: amz ? { asin: product.amazon_insights.asin, from: product.amazon_insights.from, to: product.amazon_insights.to } : undefined };
         await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
       } else {
-        const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,published_rating,published_count,price_note&order=is_ours.desc`);
+        const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,amazon_insights,published_rating,published_count,price_note&order=is_ours.desc`);
         const ready = (prods || []).filter((p) => p.insights);
         if (ready.length < 2) throw new Error('Analyse at least two products in this category first (ideally ours and a few competitors).');
-        const block = ready.map((p) => `## ${p.is_ours ? 'OURS ' : ''}${p.brand ? p.brand + ' ' : ''}${p.name} [id ${p.id}]${p.published_rating ? ` · ${p.published_rating}★ (${p.published_count} reviews)` : ''}${p.price_note ? ` · ${p.price_note}` : ''}\n${JSON.stringify({ summary: p.insights.summary, attributes: p.insights.attributes, complaints: (p.insights.complaints || []).slice(0, 6), praise: (p.insights.praise || []).slice(0, 5), unmet_needs: p.insights.unmet_needs, product_ideas: p.insights.product_ideas })}`).join('\n\n');
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_opps', question: `Category: ${CATEGORY[category] || category}. ${ready.length} products with read-outs.\n\n${block.slice(0, 90000)}`, resultSchema: SCHEMAS.opps, maxSearch: 0, maxFetch: 0 });
+        const block = ready.map((p) => `## ${p.is_ours ? 'OURS ' : ''}${p.brand ? p.brand + ' ' : ''}${p.name} [id ${p.id}]${p.published_rating ? ` · ${p.published_rating}★ (${p.published_count} reviews)` : ''}${p.price_note ? ` · ${p.price_note}` : ''}\n${JSON.stringify({ summary: p.insights.summary, attributes: p.insights.attributes, complaints: (p.insights.complaints || []).slice(0, 6), praise: (p.insights.praise || []).slice(0, 5), unmet_needs: p.insights.unmet_needs, product_ideas: p.insights.product_ideas, ...(p.amazon_insights ? { amazon_topics: amazonSummary(p.amazon_insights) } : {}) })}`).join('\n\n');
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_opps', question: `Category: ${CATEGORY[category] || category}. ${ready.length} products with read-outs.${ready.some((p) => p.amazon_insights) ? ' Where a product has amazon_topics, those are Amazon\'s own analysis of hundreds to thousands of its Amazon reviews (share = % of complaining or praising reviews raising the topic; impact = effect on the star rating). Compare them across brands: where every brand is weak is an opening, and where a competitor is praised for something we are criticised for is a fix to make.' : ''}\n\n${block.slice(0, 90000)}`, resultSchema: SCHEMAS.opps, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The opportunity scan did not finish. Try again.');
         result = { ...run.result, products: ready.map((p) => ({ id: p.id, name: p.name, brand: p.brand, is_ours: p.is_ours })) };
       }
