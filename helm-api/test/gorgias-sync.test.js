@@ -122,6 +122,12 @@ test('gorgias: product-level card matching', () => {
   for (const p of ['Earth Breeze', 'your products', 'subscription', '', null]) assert.equal(pickCard(t('laundry_sheets', p), cards), null, p);
   assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'subscription_shipping' }, cards), null);
   assert.equal(pickCard(t('dish_tabs', 'dishwasher tabs'), cards), null); // no card of ours in that category
+  // subscription complaints that name the product still stay off
+  assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'value', summary: 'Too many sheets arriving on autoship, wants to cancel' }, cards), null);
+  assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'other', quote: 'I have a backlog of sheets' }, cards), null);
+  // a product problem that mentions cancelling is still product feedback
+  assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'residue', summary: 'Sheets leave residue so cancelling' }, cards), 'sheets');
+  assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'value', summary: 'Need two sheets per load, poor value' }, cards), 'sheets');
   // 'other' only matches the product the customer names
   assert.equal(pickCard(t('other', 'washing machine cleaner'), cards), 'washer');
   assert.equal(pickCard(t('other', 'washer cleaning tablets'), cards), 'washer');

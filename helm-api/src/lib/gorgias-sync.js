@@ -165,7 +165,7 @@ const CLASSIFY_TOOL = {
 function classifyPrompt(products) {
   return `You sort Earth Breeze customer-support tickets for the product team. Earth Breeze sells eco-friendly cleaning products, mostly by subscription: laundry detergent sheets, dishwasher tablets, stain remover, toilet bowl tablets, multi-surface cleaner and scent boosters.
 ${products.length ? `Our products being tracked: ${products.join('; ')}.\n` : ''}
-For each ticket decide product_feedback: true only when the customer says something about how a product performs or what it is like: cleaning, stains, dissolving, residue, scent, skin or allergy reactions, effect on fabrics or machines, ease of use, the pack or product arriving damaged or leaking, value for money, eco credentials, batch inconsistency. A cancellation or refund request counts when the reason given is the product. Shipping delays, tracking, billing, address changes, discount codes, account access and plain subscription changes are not product feedback.
+For each ticket decide product_feedback: true only when the customer says something about how a product performs or what it is like: cleaning, stains, dissolving, residue, scent, skin or allergy reactions, effect on fabrics or machines, ease of use, the pack or product arriving damaged or leaking, value for money, eco credentials, batch inconsistency. A cancellation or refund request counts when the reason given is the product. Shipping delays, tracking, billing, address changes, discount codes, account access and plain subscription changes are not product feedback. Nor is anything about how the subscription runs: too much product arriving, shipments too often, being signed up or charged unexpectedly, or cancelling because they have enough. Those are about the subscription, not the product, even when the customer names the product.
 When product_feedback is true also give:
 - category: one of ${CATS.join(', ')}
 - product: the product as the customer names it (e.g. "Fresh Scent laundry sheets"), short
@@ -275,8 +275,18 @@ function tokens(t, stop) {
   return [...new Set(String(t || '').toLowerCase().split(/[^a-z0-9]+/).map((w) => SYN[w] || w).filter((w) => w.length > 2 && !stop.has(w) && !/^\d+$/.test(w)))];
 }
 const words = (t) => tokens(t, STOP);
+// Tickets classified before the subscription rule above: a ticket whose main
+// issue isn't a product property and whose words are about the subscription
+// (too much arriving, autoship, cancelling) is about the subscription.
+const PRODUCT_ISSUES = new Set(['cleaning', 'stain_removal', 'dissolving', 'residue', 'scent', 'skin_sensitivity', 'fabric_care', 'packaging', 'eco', 'consistency']);
+const SUBS_RX = /subscri|auto-?ship|autorenew|auto-?renew|recurring|shipment|too (many|much)|stockpil|backlog|piling up|have enough|enough (left|sheets|product)|surplus|oversupp|cancel|charged|unexpected (order|charge)|signed (me )?up|frequency|every month|skip/i;
+function aboutSubscription(t) {
+  if (t.issue === 'subscription_shipping') return true;
+  if (PRODUCT_ISSUES.has(t.issue)) return false;
+  return SUBS_RX.test(`${t.summary || ''} ${t.quote || ''}`);
+}
 function pickCard(ticket, cards) {
-  if (!ticket.product_feedback || !ticket.category || ticket.issue === 'subscription_shipping') return null;
+  if (!ticket.product_feedback || !ticket.category || aboutSubscription(ticket)) return null;
   const named = tokens(ticket.product, BRAND);
   if (!named.length) return null; // brand-level: no product named
   const pool = cards.filter((c) => c.category === ticket.category);
@@ -300,7 +310,7 @@ async function publish(pool, orgId, appBase) {
   const cards = (await pool.query(
     `SELECT id, name, category FROM plm_review_products WHERE org_id = $1 AND is_ours ORDER BY created_at`, [orgId])).rows;
   const tix = (await pool.query(
-    `SELECT ticket_id, product_feedback, category, product, issue, card_id FROM plm_support_tickets
+    `SELECT ticket_id, product_feedback, category, product, issue, summary, quote, card_id FROM plm_support_tickets
       WHERE org_id = $1 AND source = $2 AND (product_feedback OR card_id IS NOT NULL)`, [orgId, SOURCE])).rows;
   const changes = [];
   for (const t of tix) { const card = pickCard(t, cards); if ((t.card_id || null) !== card) changes.push({ ticket_id: String(t.ticket_id), card }); }
@@ -394,4 +404,4 @@ async function syncGorgias({ pool, orgId, budgetMs = 600000, maxTickets = 600, f
   return result;
 }
 
-module.exports = { syncGorgias, _internal: { pickCard, words, publish, classifyBatch, redact, safe, config, walk, saveMessages, ticketText, classifyPrompt, CATS, ISSUES } };
+module.exports = { syncGorgias, _internal: { aboutSubscription, pickCard, words, publish, classifyBatch, redact, safe, config, walk, saveMessages, ticketText, classifyPrompt, CATS, ISSUES } };
