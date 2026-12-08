@@ -71,10 +71,17 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
 
       let run; let result;
       if (kind === 'plan') {
-        const q = `Plan the next moves for program ${body.program_id}.${body.checklist ? `\n\nGate checklist computed from Helm data:\n${String(body.checklist).slice(0, 4000)}` : ''}`;
+        // Questions shrink each time the team answers (3, then 1, then none), so the
+        // plan settles into moves instead of asking forever.
+        const rounds = Math.max(0, parseInt(body.rounds, 10) || 0);
+        const maxQ = rounds >= 2 ? 0 : rounds === 1 ? 1 : 3;
+        const q = `Plan the next moves for program ${body.program_id}.${body.checklist ? `\n\nGate checklist computed from Helm data:\n${String(body.checklist).slice(0, 4000)}` : ''}\n\n${maxQ === 0 ? `The team has already answered questions ${rounds} times. Ask no more questions (questions: []). Where something is still open, make it a move with a sensible default and say what you assumed.` : rounds ? `The team has already answered one round of questions. Ask at most 1 more, and only if a blocker move can't start without it; otherwise ask none and assume a sensible default in the moves.` : 'Ask at most 3 questions.'}`;
         run = await runAdvisor({ ...base, mode: 'chemist', task: 'copilot_plan', question: q, program_id: body.program_id, resultSchema: SCHEMAS.plan, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The copilot did not finish its plan. Try again.');
-        result = { headline: run.result.headline || '', moves: (run.result.moves || []).slice(0, 6), questions: (run.result.questions || []).slice(0, 3) };
+        result = { headline: run.result.headline || '', moves: (run.result.moves || []).slice(0, 6), questions: (run.result.questions || []).slice(0, maxQ), rounds };
+        // Keep the team's answers on the plan itself, so the next plan still has them
+        // even if nobody stays on the page.
+        if (body.answers && typeof body.answers === 'object') result.answers = Object.fromEntries(Object.entries(body.answers).slice(0, 40).map(([k, v]) => [String(k).slice(0, 400), String(v).slice(0, 1000)]));
       } else if (kind === 'intake') {
         run = await runAdvisor({ ...base, mode: 'chemist', task: 'intake', question: `Product description from the team:\n"""${String(body.description).slice(0, 2000)}"""`, resultSchema: SCHEMAS.intake, maxSearch: 6, maxFetch: 4 });
         if (!run.result) throw new Error('The brief did not finish. Try again.');

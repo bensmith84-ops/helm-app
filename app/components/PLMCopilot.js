@@ -169,8 +169,11 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
     const ri = (runs || []).filter((r) => r.kind === "review_insight" && ["done", "reviewed"].includes(r.status)).slice(0, 6).map((r) => `- ${r.result?.title}: ${r.result?.insight || ""} Brief: ${r.result?.brief || ""}`).join("\n");
     const prior = plan?.result?.answers ? Object.entries(plan.result.answers).map(([q, a]) => `- ${q}: ${a}`).join("\n") : "";
     const extra = Object.entries(answers).map(([q, a]) => `- ${q}: ${a}`).join("\n");
-    const r = await startRun({ action: "plan", program_id: program.id, checklist: checklistText(check) + (ri ? `\n\nCustomer review opportunities sent to this program:\n${ri}` : "") + ((prior || extra) ? `\n\nThe team answered:\n${[prior, extra].filter(Boolean).join("\n")}` : "") });
-    if (!r.success) setErr(r.error); else { setAnswers({}); if (Object.keys(answers).length && r.run?.id) await supabase.from("plm_agent_runs").update({ result: { ...r.run.result, answers: { ...(plan?.result?.answers || {}), ...answers } } }).eq("id", r.run.id); }
+    const allAnswers = { ...(plan?.result?.answers || {}), ...answers };
+    // Each time the team answers, the next plan may ask less: 3 questions, then 1, then none.
+    const rounds = (plan?.result?.rounds ?? (Object.keys(plan?.result?.answers || {}).length ? 1 : 0)) + (Object.keys(answers).length ? 1 : 0);
+    const r = await startRun({ action: "plan", program_id: program.id, rounds, answers: allAnswers, checklist: checklistText(check) + (ri ? `\n\nCustomer review opportunities sent to this program:\n${ri}` : "") + ((prior || extra) ? `\n\nThe team answered:\n${[prior, extra].filter(Boolean).join("\n")}` : "") });
+    if (!r.success) setErr(r.error); else setAnswers({});
     reloadRuns();
   }, [program.id, check, plan, answers, reloadRuns]);
 
@@ -180,7 +183,7 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
   }, [runs, plan, planning]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const moves = (plan?.result?.moves?.length ? plan.result.moves : fallbackMoves(check));
-  const questions = (plan?.result?.questions || []).filter((q) => !(plan?.result?.answers || {})[q.question]);
+  const questions = plan?.result?.questions_skipped ? [] : (plan?.result?.questions || []).filter((q) => !(plan?.result?.answers || {})[q.question]);
   const review = (runs || []).filter((r) => r.kind.startsWith("source_") && r.status === "done");
   const working = (runs || []).filter((r) => r.status === "running" && Date.now() - new Date(r.created_at) < STALE_MS && r.kind !== "plan");
   const failed = (runs || []).filter((r) => r.status === "failed" && r.kind !== "plan" && r.kind.startsWith("source_") && Date.now() - new Date(r.created_at) < 864e5);
@@ -208,6 +211,7 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
     }
   };
   const markRun = async (r, status) => { await supabase.from("plm_agent_runs").update({ status, reviewed_at: new Date().toISOString() }).eq("id", r.id); reloadRuns(); };
+  const skipQuestions = async () => { setAnswers({}); if (plan) await supabase.from("plm_agent_runs").update({ result: { ...plan.result, questions_skipped: true } }).eq("id", plan.id); reloadRuns(); };
   const saveAnswer = async (q, a) => {
     setAnswers((p) => ({ ...p, [q.question]: a }));
     if (plan) await supabase.from("plm_agent_runs").update({ result: { ...plan.result, answers: { ...(plan.result.answers || {}), [q.question]: a } } }).eq("id", plan.id);
@@ -250,6 +254,7 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
         <button className="hw-btn sm" onClick={() => ask(`Customer reviews point to this opportunity for ${program.name}: ${r.result?.title}. ${r.result?.insight} Brief: ${r.result?.brief || ""} What should we change in the formula, pack or claims, and how would we test it?`, "chemist")}>Ask the chemist</button>
         <button className="hw-btn primary sm" onClick={() => markRun(r, "reviewed")}>Add to plan</button>
       </div>)}
+      {questions.length > 0 && <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--ink3)", padding: "6px 0 2px" }}><span style={{ flex: 1 }}>Optional: {questions.length === 1 ? "one question" : `${questions.length} questions`} that would sharpen the plan. The next moves below are ready either way.</span><button className="rv-link" style={{ fontSize: 12.5 }} onClick={skipQuestions}>Skip, the plan is fine</button></div>}
       {questions.map((q) => <div key={q.question} className="cp-need">
         <Icon name="msg" size={16} style={{ color: "var(--amber)", marginTop: 2 }} />
         <span style={{ flex: 1, minWidth: 0 }}><b>{q.question}</b>{q.why && <div style={{ fontSize: 12.5, color: "var(--ink3)" }}>{q.why}</div>}
@@ -257,7 +262,7 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
             <OtherAnswer value={answers[q.question] && !(q.options || []).includes(answers[q.question]) ? answers[q.question] : ""} onSave={(t) => saveAnswer(q, t)} placeholder="e.g. once a month, but a 24-tablet pack" /></div>
         </span>
       </div>)}
-      {Object.keys(answers).length > 0 && <div style={{ paddingTop: 8 }}><button className="hw-btn primary sm" onClick={runPlan} disabled={planning}>Update the plan with my answers</button></div>}
+      {Object.keys(answers).length > 0 && <div style={{ paddingTop: 8 }}><button className="hw-btn primary sm" onClick={runPlan} disabled={planning}>{planning ? "Updating the plan…" : "Update the plan with my answers"}</button></div>}
       {working.map((r) => <div key={r.id} className="cp-need">
         <span className="cp-dot" style={{ background: "var(--accent)", width: 10, height: 10, marginTop: 5 }} />
         <span style={{ flex: 1, minWidth: 0 }}><b>{r.title}</b><div style={{ fontSize: 12.5, color: "var(--ink3)" }}>Searching and checking sources · {elapsed(r.created_at)} · keeps going if you leave</div><div className="cp-bar"><i /></div></span>
