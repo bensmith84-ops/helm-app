@@ -212,8 +212,8 @@ async function classifyPending(pool, orgId, { client, deadline, maxTickets }) {
   while (done < maxTickets && Date.now() < deadline - 15000) {
     const { rows } = await pool.query(
       `SELECT ticket_id, channel, msgs, csat_score, csat_comment FROM plm_support_tickets
-        WHERE org_id = $1 AND source = $2 AND (status = 'pending' OR (status = 'error' AND classified_at < now() - interval '1 day'))
-        ORDER BY first_at DESC NULLS LAST LIMIT 20`, [orgId, SOURCE]);
+        WHERE org_id = $1 AND source = $2 AND (status IN ('pending', 'recheck') OR (status = 'error' AND classified_at < now() - interval '1 day'))
+        ORDER BY (status = 'recheck') DESC, first_at DESC NULLS LAST LIMIT 20`, [orgId, SOURCE]);
     if (!rows.length) break;
     const empty = rows.filter((t) => !ticketText(t).trim());
     const todo = rows.filter((t) => ticketText(t).trim());
@@ -279,7 +279,7 @@ const words = (t) => tokens(t, STOP);
 // issue isn't a product property and whose words are about the subscription
 // (too much arriving, autoship, cancelling) is about the subscription.
 const PRODUCT_ISSUES = new Set(['cleaning', 'stain_removal', 'dissolving', 'residue', 'scent', 'skin_sensitivity', 'fabric_care', 'packaging', 'eco', 'consistency']);
-const SUBS_RX = /subscri|auto-?ship|autorenew|auto-?renew|recurring|shipment|too (many|much)|stockpil|backlog|piling up|have enough|enough (left|sheets|product)|surplus|oversupp|cancel|charged|unexpected (order|charge)|signed (me )?up|frequency|every month|skip/i;
+const SUBS_RX = /subscri|auto-?ship|autorenew|auto-?renew|recurring|shipments?\b|too (many|much|often|frequent)|this much|so many|stockpil|backlog|piling up|have enough|enough (left|sheets|product)|surplus|oversupp|cancel|charged|charge[sd]? me|upsell|order (became|went)|unexpected (order|charge)|signed (me )?up|frequency|less often|every (month|few)|don.?t need (any )?more|need any more|skip|pause|refund/i;
 function aboutSubscription(t) {
   if (t.issue === 'subscription_shipping') return true;
   if (PRODUCT_ISSUES.has(t.issue)) return false;
