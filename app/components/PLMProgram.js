@@ -11,6 +11,7 @@ import { renderMarkdown } from "./plmMarkdown";
 import * as C from "../../helm-api/src/lib/advisor/calc";
 import { CopilotPanel, GuidedFlow } from "./PLMCopilot";
 import { LabProgramTab } from "./PLMLab";
+import { ProgramReviewsTab } from "./PLMReviews";
 import ChannelModel, { CM_CSS } from "./PLMChannelModel";
 
 // ───────────────────────── constants ─────────────────────────
@@ -26,6 +27,7 @@ const TABS = [
   { key: "formula", label: "Formula", icon: "flask" },
   { key: "sourcing", label: "Sourcing", icon: "factory" },
   { key: "lab", label: "Lab results", icon: "flask" },
+  { key: "reviews", label: "Reviews", icon: "star" },
   { key: "claims", label: "Claims & Legal", icon: "stamp" },
   { key: "pricing", label: "Pricing & Margin", icon: "chart" },
   { key: "timeline", label: "Timeline", icon: "timeline" },
@@ -875,6 +877,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
     if (tab === "sourcing") return sv === "rfps" ? legacyView(L.PLMSourcingTab && <L.PLMSourcingTab program={program} />) : sv === "gm" ? legacyView(L.GMScenarioTab && <L.GMScenarioTab program={program} />) : <SourcingTab program={program} d={d} ask={ask} setView={setSv} openFlow={openFlow} />;
     if (tab === "claims") return sv === "evidence" ? legacyView(L.ClaimsSubstantiationTab && <L.ClaimsSubstantiationTab program={program} onUpdate={onUpdate} />) : sv === "regulatory" ? legacyView(L.RegClaimsTab && <L.RegClaimsTab programId={program.id} />) : sv === "tests" ? legacyView(L.TestResultsTab && <L.TestResultsTab programId={program.id} />) : <ClaimsTab program={program} d={d} ask={ask} setView={setSv} />;
     if (tab === "lab") return <LabProgramTab program={program} />;
+    if (tab === "reviews") return <ProgramReviewsTab program={program} />;
     if (tab === "pricing") return <PricingTab program={program} d={d} ask={ask} onUpdate={onUpdate} formula={formula} />;
     if (tab === "timeline") return sv === "projects" ? legacyView(L.LinkedWorkTab && <L.LinkedWorkTab programId={program.id} navigateTo={navigateTo} navigateToProject={navigateToProject} />) : <TimelineTab program={program} d={d} ask={ask} navigateToProject={navigateToProject} setView={setSv} />;
     if (tab === "gates") return sv === "history" ? legacyView(L.GateReviewsTab && <L.GateReviewsTab programId={program.id} />) : <GatesTab program={program} d={d} onUpdate={onUpdate} reload={reload} />;

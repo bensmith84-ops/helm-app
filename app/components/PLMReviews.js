@@ -173,7 +173,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
 
   if (!products) return <div className="rv"><style>{CSS}</style><div style={{ color: "var(--ink3)", fontSize: 13 }}>Loading reviews…</div></div>;
   return <div className="rv">
-    <style>{CSS}</style>
+    <style>{CSS + PL_CSS}</style>
     <div className="rv-bar">
       <div className="rv-cats">{REVIEW_CATS.map(([k, l]) => <button key={k} className={"rv-cat" + (cat === k ? " on" : "")} onClick={() => setCat(k)}>{l}{counts[k] ? <small>{counts[k]}</small> : null}</button>)}</div>
       <span style={{ flex: 1 }} />
@@ -280,13 +280,13 @@ function HookSetup({ onClose }) {
   </Modal>;
 }
 
-function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
+function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze, onUnlink, roleChip }) {
   const ins = p.insights; const working = busy["r" + p.id] || busy["a" + p.id];
   if (working && !ins && /^Amazon [A-Z0-9]{10}$/.test(p.name)) return <div className={"rv-p" + (p.is_ours ? " ours" : "")}><div className="brand">Amazon · {p.asin}</div><h4>Finding this product…</h4><div style={{ fontSize: 12.8, color: "var(--ink3)" }}>Looking up the listing, collecting reviews and reading them. About two minutes.</div></div>;
   const topNeg = (ins?.complaints || [])[0], topPos = (ins?.praise || [])[0];
   return <div className={"rv-p" + (p.is_ours ? " ours" : "")} role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === "Enter" && onOpen()}>
     <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-      <div style={{ flex: 1, minWidth: 0 }}><div className="brand">{p.brand || "—"}{p.is_ours && <span style={{ marginLeft: 6, color: "var(--accent-ink)" }}>· Ours</span>}</div><h4>{p.name}</h4></div>
+      <div style={{ flex: 1, minWidth: 0 }}>{roleChip ? <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 3 }}><RoleChip ours={p.is_ours} /><span className="brand">{p.brand || ""}</span></div> : <div className="brand">{p.brand || "—"}{p.is_ours && <span style={{ marginLeft: 6, color: "var(--accent-ink)" }}>· Ours</span>}</div>}<h4>{p.name}</h4></div>
       {p.published_rating != null && <div style={{ textAlign: "right" }}><div style={{ fontWeight: 750, fontSize: 16 }}>{stars(p.published_rating)}</div><div style={{ fontSize: 11, color: "var(--ink3)" }}>{Number(p.published_count || 0).toLocaleString()} on retailers</div></div>}
     </div>
     <div className="rv-meta">{(() => { const cx = st?.cx_n || 0; const rv = (st?.n || 0) - cx; const rated = st?.rated_n ?? st?.n ?? 0;
@@ -296,6 +296,7 @@ function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze }) {
     <div style={{ display: "flex", gap: 6, marginTop: "auto" }} onClick={(e) => e.stopPropagation()}>
       {!st?.n || !p.researched_at ? <button className="hw-btn sm" disabled={working} onClick={onResearch}><Icon name="globe" size={13} />{working ? "Working…" : "Research & read"}</button>
         : <button className="hw-btn sm" disabled={working} onClick={onAnalyze}><Icon name="spark" size={13} />{working ? "Reading…" : p.insights ? "Read again" : "Read reviews"}</button>}
+      {onUnlink && <><span style={{ flex: 1 }} /><button className="hw-btn ghost sm" title="Unlink from this program (the card and its reviews stay)" onClick={onUnlink}><Icon name="x" size={13} />Unlink</button></>}
     </div>
   </div>;
 }
@@ -512,6 +513,124 @@ function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (Math.im
 
 // ───────── one product ─────────
 const isExcludedBy = (terms) => { const t = (terms || []).map((x) => String(x).toLowerCase().trim()).filter((x) => x.length > 1).flatMap((x) => [x, x.replace(/\s+/g, "-"), x.replace(/\s+/g, "")]); return (r) => t.length > 0 && t.some((f) => `${r.url || ""} ${r.title || ""} ${r.body || ""}`.toLowerCase().includes(f)); };
+// ───────── Programs ↔ review cards ─────────
+// A card can be linked to several programs and a program to many cards. Whether
+// a card is ours or a competitor comes from the card. The older single
+// plm_review_products.program_id still counts as a link until it is unlinked.
+export function RoleChip({ ours }) { return ours ? <Chip t="teal">Ours</Chip> : <Chip t="slate">Competitor</Chip>; }
+
+async function linkedProgramIds(productId, legacyProgramId) {
+  const { data } = await supabase.from("plm_program_review_links").select("program_id").eq("product_id", productId);
+  return [...new Set([...(data || []).map((r) => r.program_id), ...(legacyProgramId ? [legacyProgramId] : [])])];
+}
+async function linkCards(orgId, userId, programId, productIds) {
+  if (!productIds.length) return null;
+  const { error } = await supabase.from("plm_program_review_links").upsert(productIds.map((id) => ({ org_id: orgId, program_id: programId, product_id: id, created_by: userId || null })), { onConflict: "program_id,product_id", ignoreDuplicates: true });
+  return error?.message || null;
+}
+async function unlinkCard(programId, card) {
+  const { error } = await supabase.from("plm_program_review_links").delete().eq("program_id", programId).eq("product_id", card.id);
+  if (!error && card.program_id === programId) await supabase.from("plm_review_products").update({ program_id: null }).eq("id", card.id);
+  return error?.message || null;
+}
+
+function ProgramLinks({ p, programs, onOpenProgram }) {
+  const { orgId, user } = useAuth();
+  const [ids, setIds] = useState(null); const [adding, setAdding] = useState(false); const [err, setErr] = useState(null);
+  const load = useCallback(() => { linkedProgramIds(p.id, p.program_id).then(setIds); }, [p.id, p.program_id]);
+  useEffect(load, [load]);
+  if (!ids) return null;
+  const byId = Object.fromEntries((programs || []).map((x) => [x.id, x]));
+  const add = async (pid) => { setAdding(false); if (!pid) return; const e = await linkCards(orgId, user?.id, pid, [p.id]); setErr(e); load(); };
+  const rm = async (pid) => { const e = await unlinkCard(pid, p); setErr(e); load(); };
+  return <span className="pl-links">
+    {ids.filter((id) => byId[id]).map((id) => <span key={id} className="pl-prog"><button className="rv-link" onClick={() => onOpenProgram?.(byId[id])} title="Open the program">{byId[id].name}</button><button className="pl-x" aria-label={`Unlink from ${byId[id].name}`} title="Unlink" onClick={() => rm(id)}><Icon name="x" size={11} /></button></span>)}
+    {adding ? <select className="hw-input" style={{ width: "auto", height: 28, fontSize: 12.5 }} autoFocus value="" onChange={(e) => add(e.target.value)} onBlur={() => setAdding(false)} aria-label="Link to a program">
+      <option value="">Link to a program…</option>{(programs || []).filter((x) => !ids.includes(x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+    </select> : <button className="hw-btn ghost sm" onClick={() => setAdding(true)}><Icon name="plus" size={13} />{ids.length ? "Program" : "Link to a program"}</button>}
+    {err && <span style={{ color: "var(--coral)", fontSize: 12 }}>{err}</span>}
+  </span>;
+}
+
+// The Reviews tab on a program: the review cards linked to it, ours first, then
+// competitors, with the same read-outs, and ways to link existing cards or add new ones.
+export function ProgramReviewsTab({ program, onOpenProgram }) {
+  const { orgId, user } = useAuth();
+  const { products, stats, reload } = useReviewData(orgId);
+  const [links, setLinks] = useState(null); const [tick, setTick] = useState(0);
+  const [programs, setPrograms] = useState([]);
+  const [busy, setBusy] = useState({}); const [err, setErr] = useState(null); const [modal, setModal] = useState(null);
+  useEffect(() => { if (!orgId) return; supabase.from("plm_programs").select("id,name").eq("org_id", orgId).is("deleted_at", null).order("name").then((r) => setPrograms(r.data || [])); }, [orgId]);
+  useEffect(() => { supabase.from("plm_program_review_links").select("product_id").eq("program_id", program.id).then((r) => setLinks((r.data || []).map((x) => x.product_id))); }, [program.id, tick]);
+  const refresh = () => { setTick((t) => t + 1); reload(); };
+  const linked = useMemo(() => { if (!products || !links) return null; const set = new Set(links); return products.filter((p) => set.has(p.id) || p.program_id === program.id); }, [products, links, program.id]);
+  const run = async (key, body) => { setBusy((b) => ({ ...b, [key]: true })); setErr(null); const r = await callReviews(body); setBusy((b) => ({ ...b, [key]: false })); if (!r.success) setErr(r.error); reload(); return r; };
+  const unlink = async (p) => { const e = await unlinkCard(program.id, p); if (e) setErr(e); refresh(); };
+  const added = async (row) => {
+    setModal(null); if (!row?.id) return;
+    const e = await linkCards(orgId, user?.id, program.id, [row.id]); if (e) setErr(e); refresh();
+    setBusy((b) => ({ ...b, ["r" + row.id]: true }));
+    if (row.asin) await callReviews({ action: "amazon_pull", product_id: row.id });
+    const r = await callReviews({ action: "research", product_id: row.id });
+    setBusy((b) => ({ ...b, ["r" + row.id]: false })); reload();
+    if (r.success) await run("a" + row.id, { action: "analyze", product_id: row.id }); else setErr(r.error);
+  };
+  if (!linked) return <div className="rv" style={{ padding: "18px 28px" }}><style>{CSS}</style><div style={{ color: "var(--ink3)", fontSize: 13 }}>Loading reviews…</div></div>;
+  const ours = linked.filter((p) => p.is_ours), comps = linked.filter((p) => !p.is_ours);
+  const cat = linked[0]?.category || "other";
+  const card = (p) => <ProductCard key={p.id} p={p} st={stats[p.id]} busy={busy} roleChip onOpen={() => setModal({ kind: "product", id: p.id })} onUnlink={() => unlink(p)}
+    onResearch={() => run("r" + p.id, { action: "research", product_id: p.id }).then((r) => r.success && run("a" + p.id, { action: "analyze", product_id: p.id }))}
+    onAnalyze={() => run("a" + p.id, { action: "analyze", product_id: p.id })} />;
+  const section = (title, list, ours) => <section className="pl-sec">
+    <div className="pl-head"><RoleChip ours={ours} /><h3>{title}</h3><span className="pl-n">{list.length}</span><span style={{ flex: 1 }} />
+      <button className="hw-btn sm" onClick={() => setModal({ kind: "pick", ours })}><Icon name="link" size={13} />Link existing</button>
+      <button className="hw-btn sm" onClick={() => setModal({ kind: "add", ours })}><Icon name="plus" size={13} />Add by Amazon link</button></div>
+    {list.length ? <div className="rv-grid">{list.map(card)}</div> : <div className="pl-empty">{ours ? "None of our products is linked yet. Link the product this program changes or replaces, so its reviews sit beside the work." : "No competitors linked yet. Link the products this program has to beat."}</div>}
+  </section>;
+  return <div className="rv" style={{ padding: "18px 28px 40px" }}>
+    <style>{CSS + PL_CSS}</style>
+    <div className="pl-intro"><div><b>Customer reviews for this program</b><span>Our products and the competitors it is measured against. Each card keeps its own read-out, and the program's AI agents can use them.</span></div></div>
+    {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
+    {section("Ours", ours, true)}
+    {section("Competitors", comps, false)}
+    {modal?.kind === "pick" && <LinkPicker products={products} linked={linked} ours={modal.ours} onClose={() => setModal(null)} onSave={async (ids) => { const e = await linkCards(orgId, user?.id, program.id, ids); setModal(null); if (e) setErr(e); refresh(); }} />}
+    {modal?.kind === "add" && <ProductForm initial={{ category: cat, is_ours: modal.ours }} programs={programs} existing={products} onClose={() => setModal(null)} onSaved={added} />}
+    {modal?.kind === "product" && <ProductModal p={(products || []).find((x) => x.id === modal.id)} st={stats[modal.id]} programs={programs} busy={busy} run={run} onClose={() => { setModal(null); refresh(); }} onChanged={refresh} onOpenProgram={(pr) => { setModal(null); if (pr.id !== program.id) onOpenProgram?.(pr); }} />}
+  </div>;
+}
+
+function LinkPicker({ products, linked, ours, onClose, onSave }) {
+  const have = new Set(linked.map((p) => p.id));
+  const [q, setQ] = useState(""); const [cat, setCat] = useState("all"); const [sel, setSel] = useState(() => new Set());
+  const pool = (products || []).filter((p) => !!p.is_ours === !!ours && !have.has(p.id));
+  const cats = REVIEW_CATS.filter(([k]) => pool.some((p) => p.category === k));
+  const shown = pool.filter((p) => (cat === "all" || p.category === cat) && (!q || `${p.brand || ""} ${p.name} ${p.asin || ""}`.toLowerCase().includes(q.toLowerCase())));
+  const toggle = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  return <Modal title={ours ? "Link our products" : "Link competitor products"} onClose={onClose} width={680} footer={<><span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{sel.size ? `${sel.size} selected` : "Pick one or more"}</span><button className="hw-btn primary" disabled={!sel.size} onClick={() => onSave([...sel])}>Link {sel.size || ""}</button></>}>
+    <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+      <input className="hw-input" style={{ flex: 1, minWidth: 180 }} autoFocus placeholder="Search by brand, name or ASIN" value={q} onChange={(e) => setQ(e.target.value)} />
+      <select className="hw-input" style={{ width: "auto" }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Category"><option value="all">All categories</option>{cats.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+    </div>
+    {!pool.length ? <div className="pl-empty">{ours ? "Every one of our tracked products is already linked, or none are tracked yet." : "Every competitor card is already linked, or none are tracked yet."} Add one with "Add by Amazon link".</div>
+      : <div className="pl-pick">{shown.map((p) => <label key={p.id} className={"pl-row" + (sel.has(p.id) ? " on" : "")}>
+        <input type="checkbox" checked={sel.has(p.id)} onChange={() => toggle(p.id)} />
+        <span style={{ minWidth: 0, flex: 1 }}><b>{p.brand ? p.brand + " " : ""}{p.name}</b><small>{CAT_LABEL[p.category] || p.category}{p.published_rating != null ? ` · ${stars(p.published_rating)} from ${Number(p.published_count || 0).toLocaleString()}` : ""}{p.asin ? ` · ${p.asin}` : ""}{p.insights ? " · read" : ""}</small></span>
+      </label>)}{!shown.length && <div className="pl-empty">Nothing matches.</div>}</div>}
+  </Modal>;
+}
+
+const PL_CSS = `
+.pl-intro{display:flex;gap:12px;align-items:flex-start;margin-bottom:14px}.pl-intro b{display:block;font-size:15px}.pl-intro span{display:block;font-size:13px;color:var(--ink3);margin-top:2px;max-width:70ch}
+.pl-sec{margin-bottom:22px}.pl-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.pl-head h3{margin:0;font-size:15px}.pl-n{font-size:12.5px;color:var(--ink3)}
+.pl-empty{font-size:13px;color:var(--ink3);background:var(--surface);border:1px dashed var(--line2);border-radius:12px;padding:16px}
+.pl-pick{display:flex;flex-direction:column;max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.pl-row{display:flex;gap:10px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);cursor:pointer;font-size:13px}.pl-row:first-child{border-top:none}.pl-row.on{background:color-mix(in srgb,var(--accent) 7%,transparent)}
+.pl-row small{display:block;color:var(--ink3);font-size:12px}
+.pl-links{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pl-prog{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;padding:2px 4px 2px 10px;font-size:12.5px}
+.pl-x{border:none;background:none;color:var(--ink3);cursor:pointer;padding:2px;display:inline-flex;border-radius:999px}.pl-x:hover{color:var(--coral)}
+`;
+
 function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenProgram }) {
   const [sure, setSure] = useState(false);
   const [full, setFull] = useState(() => { try { return localStorage.getItem("plm.reviews.full") === "1"; } catch { return false; } });
@@ -552,7 +671,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
     <div className={"pm" + (full ? " full" : "")}>
     <div className="pm-top">
       <Seg value={tab} options={[["readout", "Read-out"], ["reviews", `In Helm${st?.n ? ` (${st.n})` : ""}`], ["lab", "Lab"], ["settings", "Details"]]} onChange={setTab} />
-      {p.is_ours && <Chip t="teal">Ours</Chip>}{prog && <button className="hw-btn ghost sm" onClick={() => onOpenProgram(prog)}>Program: {prog.name}</button>}
+      <RoleChip ours={p.is_ours} /><ProgramLinks p={p} programs={programs} onOpenProgram={onOpenProgram} />
       <span style={{ flex: 1 }} />
       <span className="pm-links">{(p.listings || []).slice(0, 4).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noreferrer">{l.retailer || host(l.url)}{l.rating ? ` ${stars(l.rating)}` : ""}</a>)}</span>
     </div>

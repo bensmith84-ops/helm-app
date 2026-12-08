@@ -25,6 +25,7 @@ const READ_TOOLS = [
   { name: 'search_ingredient_library', description: "Search Earth Breeze's ingredient library (INCI, CAS, type, regulatory flags) with suppliers on file and their price tiers.", input_schema: S({ search: str('Name, INCI, CAS or type') }, ['search']) },
   { name: 'get_test_results', description: 'Test results for a program (optionally one formulation): spec vs. result, pass/fail (recomputed from the spec where possible), conditions and dates.', input_schema: S({ program_id: str('Program id'), formulation_id: str('Optional formulation id') }, ['program_id']) },
   { name: 'get_experiment', description: 'An experiment with its factors, responses, run table and recorded results, plus a main-effects analysis of the results.', input_schema: S({ experiment_id: str('Experiment id') }, ['experiment_id']) },
+  { name: 'get_program_reviews', description: "Customer evidence linked to a program: our products' and competitors' review cards with retailer rating, how many reviews and support tickets Helm holds, the AI read-out (summary, top complaints and praise with shares and quotes, attribute scores) and Amazon review topics. Use for what customers like or dislike, where we lose to competitors, and which claims customers already believe.", input_schema: S({ program_id: str('Program id') }, ['program_id']) },
   { name: 'get_claims', description: 'Claims for a program (text, type, status, evidence level, legal status, substantiation) and its evidence documents.', input_schema: S({ program_id: str('Program id') }, ['program_id']) },
   { name: 'get_sourcing', description: "A program's sourcing items (ingredients, packaging, contract manufacturers) with suppliers and price tiers, and its RFPs with providers and submitted quotes.", input_schema: S({ program_id: str('Program id') }, ['program_id']) },
   { name: 'compare_quotes', description: 'Landed cost per unit for every quote on an RFP at a given volume: applies the right price tier, exchange rates, freight, duty and other costs, and flags MOQ conflicts. Use for any quote comparison.', input_schema: S({ rfp_id: str('RFP id'), volume: n('Annual or order volume in units to compare at'), freight_per_unit: n('Freight per unit in target currency (default 0)'), duty_pct: n('Import duty % on the unit price (default 0)'), other_per_unit: n('Other per-unit cost, e.g. packaging or warehousing (default 0)'), fx: { type: 'object', additionalProperties: { type: 'number' }, description: 'Exchange rates into the target currency, e.g. {"EUR":1.08,"CNY":0.14}' }, target_currency: str('Default USD') }, ['rfp_id', 'volume']) },
@@ -110,12 +111,13 @@ async function runTool(db, ctx, name, input = {}) {
         safe(db.get(`/plm_sourcing?select=sourcing_type,status&program_id=eq.${id}`)),
         safe(db.get(`/plm_skus?select=id,name,sku_code,formulation_id,net_weight,weight_unit,unit_cogs,target_retail,status&program_id=eq.${id}`)),
       ]);
+      const revLinks = await safe(db.get(`/plm_program_review_links?select=product_id&program_id=eq.${id}`));
       const count = (rows, k) => rows.reduce((o, r) => ((o[r[k] || 'unknown'] = (o[r[k] || 'unknown'] || 0) + 1), o), {});
       return {
         program: pick(prog, ['id', 'name', 'code', 'description', 'program_type', 'category', 'subcategory', 'brand', 'current_stage', 'stage_entered_at', 'priority', 'target_launch_date', 'target_market', 'target_consumer', 'target_markets_v2', 'channels_v2', 'desired_claims', 'target_gross_margin_pct', 'target_unit_price', 'projected_margin_pct', 'development_budget', 'regulatory_pathway', 'regulatory_status']),
         formulations: forms.map((f) => pick(f, ['id', 'name', 'version', 'status', 'form_type', 'parent_formula_id', 'raw_material_cost_per_unit', 'total_cogs_per_unit', 'updated_at'])),
         skus, experiments: exps, open_issues: issues,
-        counts: { tests: count(tests, 'status'), claims: count(claims, 'status'), sourcing: count(sourcing, 'sourcing_type') },
+        counts: { tests: count(tests, 'status'), claims: count(claims, 'status'), sourcing: count(sourcing, 'sourcing_type'), linked_review_products: revLinks.length },
       };
     }
     case 'get_formulation': {
@@ -178,6 +180,30 @@ async function runTool(db, ctx, name, input = {}) {
       const runRows = await db.get(`/plm_experiment_runs?select=*&experiment_id=eq.${enc(input.experiment_id)}&order=run_number.asc`).catch(() => []);
       const runs = runsFromExperiment(e, runRows);
       return { experiment: pick(e, ['id', 'name', 'description', 'hypothesis', 'experiment_type', 'doe_design', 'status', 'conclusions', 'recommendations', 'planned_start', 'planned_end']), factors: e.factors, responses: e.responses, runs: runs.slice(0, 120), analysis: C.analyzeRuns(runs) };
+    }
+    case 'get_program_reviews': {
+      const id = enc(input.program_id);
+      const links = await db.get(`/plm_program_review_links?select=product_id&program_id=eq.${id}`).catch(() => []);
+      const legacy = await db.get(`/plm_review_products?select=id&program_id=eq.${id}`).catch(() => []);
+      const ids = [...new Set([...links.map((l) => l.product_id), ...legacy.map((r) => r.id)])];
+      if (!ids.length) return { products: [], note: 'No review products are linked to this program yet. They can be linked on the program\'s Reviews tab.' };
+      const [prods, stats] = await Promise.all([
+        db.get(`/plm_review_products?select=id,name,brand,is_ours,category,asin,published_rating,published_count,price_note,insights,analyzed_at,amazon_insights&id=${inList(ids)}`),
+        db.get(`/plm_review_product_stats?select=*&product_id=${inList(ids)}`).catch(() => []),
+      ]);
+      const st = Object.fromEntries(stats.map((x) => [x.product_id, x]));
+      const theme = (t) => ({ ...pick(t, ['theme', 'share']), quotes: (t.quotes || []).slice(0, 2) });
+      const azT = (t) => ({ ...pick(t, ['topic', 'share', 'mentions', 'impact']), quote: t.snippets?.[0] });
+      const az = (a) => a && { from: a.from, to: a.to, complaints: (a.negative || []).slice(0, 6).map(azT), praise: (a.positive || []).slice(0, 6).map(azT) };
+      return {
+        products: prods.sort((a, b) => Number(b.is_ours) - Number(a.is_ours)).map((p) => ({
+          role: p.is_ours ? 'ours' : 'competitor', name: `${p.brand ? p.brand + ' ' : ''}${p.name}`, category: p.category, asin: p.asin || undefined,
+          retailer_rating: p.published_rating ?? undefined, retailer_ratings: p.published_count ?? undefined, price: p.price_note || undefined,
+          in_helm: st[p.id] ? { entries: st[p.id].n, support_tickets: st[p.id].cx_n, low_star_share: st[p.id].rated_n ? Math.round((st[p.id].low_n / st[p.id].rated_n) * 100) : undefined } : undefined,
+          readout: p.insights ? { read_at: p.analyzed_at, summary: p.insights.summary, complaints: (p.insights.complaints || []).slice(0, 6).map(theme), praise: (p.insights.praise || []).slice(0, 6).map(theme), attributes: (p.insights.attributes || []).map((a) => pick(a, ['key', 'score', 'mention_share'])) } : 'not read yet',
+          amazon_topics: az(p.amazon_insights) || undefined,
+        })),
+      };
     }
     case 'get_claims': {
       const id = enc(input.program_id);
