@@ -125,6 +125,8 @@ test('gorgias: product-level card matching', () => {
   // subscription complaints that name the product still stay off
   assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'value', summary: 'Too many sheets arriving on autoship, wants to cancel' }, cards), null);
   assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'other', quote: 'I have a backlog of sheets' }, cards), null);
+  for (const q of ['A HOUSEHOLD OF 2 CAN NOT USE THIS MUCH LAUNDRY DETERGENT!!', 'Your upsells are excessive, my $30 order became $120', "We love your laundry sheets but we don't need any more right now"])
+    assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'value', quote: q }, cards), null, q);
   // a product problem that mentions cancelling is still product feedback
   assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'residue', summary: 'Sheets leave residue so cancelling' }, cards), 'sheets');
   assert.equal(pickCard({ ...t('laundry_sheets', 'laundry sheets'), issue: 'value', summary: 'Need two sheets per load, poor value' }, cards), 'sheets');
