@@ -658,9 +658,9 @@ function People({ planId, planName, people, ctx, settings, year, savePerson, del
 
 // ── Share: live org chart links (/org/<token>) and the notes people leave ───
 const SHARE_VIEWS = [
-  ["current", "Current org", "Today's people only. No new roles, nothing marked as removed."],
+  ["current", "Org chart, current pay", "Everyone as in Helm's chart: new roles marked New, removed people struck through. Pay is today's pay (plan pay for new roles)."],
   ["plan", "Planned org", "The org after the plan: removed people hidden, new roles shown as open roles."],
-  ["plan_changes", "Planned org, changes marked", "Everyone, with removed people struck through and new roles marked."],
+  ["plan_changes", "Org chart, plan pay", "Everyone as in Helm's chart: new roles marked New, removed people struck through. Pay is the FY plan pay."],
 ];
 function ShareOrg({ planId, planName, onClose, setToast }) {
   const [links, setLinks] = useState(null);

@@ -2,9 +2,9 @@
 //
 // buildOrg(people, link, fx) turns a plan's zbb_people rows into what a link
 // holder may see, following the link's choices:
-//   view 'current'      today's org: existing staff only (new roles left out);
-//                       people the plan removes stay in, crossed out, as in
-//                       Helm's own chart; pay is current pay
+//   view 'current'      the chart as Helm shows it: everyone, new roles marked
+//                       new and people the plan removes crossed out; pay is
+//                       current pay (plan pay for new roles, which have none)
 //   view 'plan'         the planned org: removed people left out, new roles in
 //                       (marked as open roles); pay is plan-year pay
 //   view 'plan_changes' the planned org with removed people and new roles marked
@@ -19,8 +19,6 @@ const DEFAULT_FX = { USD: 1, PHP: 0.01563, COP: 0.000319, CAD: 0.7163 };
 const VIEWS = ['current', 'plan', 'plan_changes'];
 
 function included(p, view) {
-  const existing = !!(p.is_existing || p.profile_id);
-  if (view === 'current') return existing;
   if (view === 'plan') return p.status !== 'remove';
   return true;
 }
@@ -42,13 +40,14 @@ function buildOrg(people, link, fx) {
     .map((p) => {
       const out = { id: p.id, name: p.name, title: p.title || null, department: p.department || null, manager_id: parentOf(p) };
       if (p.status === 'remove' && view !== 'plan') out.change = 'removed';
-      if (view === 'plan_changes' && p.status === 'new') out.change = 'new';
+      if (view !== 'plan' && p.status === 'new') out.change = 'new';
       if (view === 'plan' && p.status === 'new') out.change = 'new';
       if (link.show_pay) {
         const cur = p.currency || 'USD';
         const rate = cur === 'USD' ? 1 : Number(rates[cur]) || 0;
-        const salary = view === 'current' ? Number(p.current_salary) || 0 : Number(p.salary) || 0;
-        const bonus = view === 'current' ? 0 : Number(p.bonus) || 0;
+        const useCurrent = view === 'current' && p.status !== 'new';
+        const salary = useCurrent ? Number(p.current_salary) || 0 : Number(p.salary) || 0;
+        const bonus = useCurrent ? 0 : Number(p.bonus) || 0;
         out.pay = { currency: cur, salary, bonus, usd: Math.round((salary + bonus) * rate) };
       }
       if (link.show_roles) {
