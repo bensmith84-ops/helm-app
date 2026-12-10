@@ -1,10 +1,10 @@
 "use client";
 // Shared org chart (zero-based budget share link): /org/<token>, no Helm login.
-// Live from the plan: drill down into anyone's team, go back up through the
-// trail at the top, search for anyone, and leave notes on a person or on the
-// whole chart. What it shows (today's org or the plan, pay, responsibilities)
+// Live from the plan: a tree that opens and closes teams in place (everyone
+// above and beside stays on screen), search for anyone, and leave notes on a
+// person or on the whole chart. What it shows (today's org or the plan, pay, responsibilities)
 // is set per link by the owner in Finance > Zero-Based Budget > People > Share.
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 
 const API = process.env.NEXT_PUBLIC_HELM_API_URL || "https://helm-api-qp7o2dcl5a-uc.a.run.app";
@@ -35,9 +35,12 @@ const VIEW_LABEL = { current: "Current org", plan: "Planned org", plan_changes: 
 export default function SharedOrgChart() {
   const { token } = useParams() || {};
   const [state, setState] = useState({ loading: true });
-  const [focus, setFocus] = useState(null);      // whose team is shown; null = top
-  const [selected, setSelected] = useState(null); // person (or "general") in the side panel
+  const [open, setOpen] = useState(() => new Set());   // people whose team is expanded
+  const [selected, setSelected] = useState(null);       // person (or "general") in the side panel
   const [q, setQ] = useState("");
+  const [zoom, setZoom] = useState(1);
+  const scroller = useRef(null);
+  const started = useRef(false);
 
   const load = useCallback(async () => {
     const r = await call({ action: "get", token });
@@ -73,22 +76,33 @@ export default function SharedOrgChart() {
     return m;
   }, [data]);
 
-  // Start on the single person at the top, if there is one.
+  // Start with the top person's team open (the first two levels).
   useEffect(() => {
-    const roots = kids.get("root") || [];
-    if (focus === null && roots.length === 1 && (kids.get(roots[0].id) || []).length) setFocus(roots[0].id);
-  }, [kids]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (started.current || !people.length) return;
+    started.current = true;
+    setOpen(new Set((kids.get("root") || []).map((p) => p.id)));
+  }, [people, kids]);
 
-  const trail = useMemo(() => {
-    const out = []; let p = focus ? byId.get(focus) : null; let g = 0;
-    while (p && g++ < 60) { out.unshift(p); p = p.manager_id ? byId.get(p.manager_id) : null; }
-    return out;
-  }, [focus, byId]);
-  const level = focus ? sortTeam(kids.get(focus) || []) : sortTeam(kids.get("root") || []);
-  const lead = focus ? byId.get(focus) : null;
+  const reveal = useCallback((id) => {
+    // Keep the person in view after the layout changes.
+    setTimeout(() => {
+      const el = document.getElementById(`oc-p-${id}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    }, 60);
+  }, []);
+  const toggle = (p) => {
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(p.id)) { n.delete(p.id); } else { n.add(p.id); }
+      return n;
+    });
+    reveal(p.id);
+  };
+  const ancestors = (p) => { const out = []; let m = p.manager_id ? byId.get(p.manager_id) : null; let g = 0; while (m && g++ < 60) { out.push(m.id); m = m.manager_id ? byId.get(m.manager_id) : null; } return out; };
+  const jumpTo = (p) => { setQ(""); setOpen((s) => new Set([...s, ...ancestors(p)])); setSelected(p.id); reveal(p.id); };
+  const expandAll = () => setOpen(new Set(people.filter((p) => (kids.get(p.id) || []).length).map((p) => p.id)));
+  const collapseAll = () => setOpen(new Set((kids.get("root") || []).map((p) => p.id)));
   const matches = q.trim() ? people.filter((p) => `${p.name} ${p.title || ""} ${p.department || ""}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 12) : [];
-  const jumpTo = (p) => { setQ(""); setFocus(p.manager_id || null); setSelected(p.id); };
-  const drill = (p) => { setFocus(p.id); setSelected(null); };
 
   if (state.loading) return <Shell><div className="oc-empty">Loading the org chart…</div></Shell>;
   if (state.error) return <Shell><div className="oc-empty"><b>Org chart unavailable</b><span>{state.error}</span></div></Shell>;
@@ -96,6 +110,29 @@ export default function SharedOrgChart() {
   const org = data.org;
   const sel = selected === "general" ? "general" : selected ? byId.get(selected) : null;
   const changes = { removed: people.filter((p) => p.change === "removed").length, new: people.filter((p) => p.change === "new").length };
+  const path = new Set(sel && sel !== "general" ? [sel.id, ...ancestors(sel)] : []);
+
+  const card = (p) => (
+    <Card p={p} depts={depts} size={teamSize.get(p.id) || 0} direct={(kids.get(p.id) || []).length} notes={noteCount.get(p.id) || 0}
+      showPay={org.show_pay} active={selected === p.id} onPath={path.has(p.id)} isOpen={open.has(p.id)} allowNotes={org.allow_notes}
+      onSelect={() => setSelected(p.id)} onToggle={() => toggle(p)} />
+  );
+  const branch = (p) => {
+    const ch = sortTeam(kids.get(p.id) || []);
+    const isOpen = open.has(p.id) && ch.length > 0;
+    // A big team of people with no reports of their own stacks in columns so it stays readable.
+    const leaves = ch.filter((k) => !(kids.get(k.id) || []).length);
+    const stack = ch.length > 4 && leaves.length === ch.length;
+    return (
+      <li key={p.id}>
+        {card(p)}
+        {isOpen && (stack
+          ? <ul><li><div className="oc-stack" style={{ "--cols": Math.min(4, Math.ceil(ch.length / 6)) }}>{ch.map((k) => <div key={k.id}>{card(k)}</div>)}</div></li></ul>
+          : <ul>{ch.map((k) => branch(k))}</ul>)}
+      </li>
+    );
+  };
+  const roots = sortTeam(kids.get("root") || []);
 
   return (
     <Shell>
@@ -127,35 +164,29 @@ export default function SharedOrgChart() {
         </div>
       </header>
 
-      <nav className="oc-trail" aria-label="Where you are">
-        <button onClick={() => { setFocus(null); setSelected(null); }} className={!focus ? "on" : ""}>Top</button>
-        {trail.map((p) => (
-          <span key={p.id}><i aria-hidden>›</i><button onClick={() => drill(p)} className={p.id === focus ? "on" : ""}>{p.name}</button></span>
-        ))}
-        {lead && <button className="oc-up" onClick={() => { setFocus(lead.manager_id || null); setSelected(lead.id); }}>↑ Up a level</button>}
-      </nav>
+      <div className="oc-bar">
+        <button className="oc-btn sm" onClick={expandAll}>Expand all</button>
+        <button className="oc-btn sm" onClick={collapseAll}>Collapse all</button>
+        <span className="oc-zoom">
+          <button className="oc-btn sm" onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(2)))} aria-label="Zoom out">−</button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button className="oc-btn sm" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(2)))} aria-label="Zoom in">+</button>
+        </span>
+        <span className="oc-hint">Click a card for details and notes · “Team” opens or closes someone's reports</span>
+      </div>
 
       <div className={"oc-body" + (sel ? " with-panel" : "")}>
         <main className="oc-main">
-          {lead && (
-            <div className="oc-lead">
-              <Card p={lead} big depts={depts} size={teamSize.get(lead.id) || 0} direct={(kids.get(lead.id) || []).length} notes={noteCount.get(lead.id) || 0}
-                showPay={org.show_pay} active={selected === lead.id} onSelect={() => setSelected(lead.id)} allowNotes={org.allow_notes} />
-              <div className="oc-stem" aria-hidden />
+          <div className="oc-canvas" ref={scroller}>
+            <div className="oc-tree" style={{ zoom }}>
+              <ul>{roots.map((p) => branch(p))}</ul>
             </div>
-          )}
-          {level.length ? (
-            <div className="oc-grid">
-              {level.map((p) => (
-                <Card key={p.id} p={p} depts={depts} size={teamSize.get(p.id) || 0} direct={(kids.get(p.id) || []).length} notes={noteCount.get(p.id) || 0}
-                  showPay={org.show_pay} active={selected === p.id} onSelect={() => setSelected(p.id)} onDrill={() => drill(p)} allowNotes={org.allow_notes} />
-              ))}
-            </div>
-          ) : <div className="oc-empty small">{lead ? `${lead.name} has no direct reports.` : "Nobody to show."}</div>}
+          </div>
         </main>
         {sel && (
           <Panel key={selected} sel={sel} org={org} byId={byId} kids={kids} notes={(data.notes || []).filter((n) => (sel === "general" ? !n.person_id : n.person_id === sel.id))}
-            token={token} onClose={() => setSelected(null)} onDrill={(p) => drill(p)} onSelect={(id) => setSelected(id)} onPosted={load} teamSize={teamSize} />
+            token={token} onClose={() => setSelected(null)} onDrill={(p) => { setOpen((s) => new Set([...s, p.id, ...ancestors(p)])); reveal(p.id); }}
+            onSelect={(id) => { const p = byId.get(id); if (p) setOpen((s) => new Set([...s, ...ancestors(p)])); setSelected(id); reveal(id); }} onPosted={load} teamSize={teamSize} />
         )}
       </div>
       <footer className="oc-foot">Shared from Helm · updates live as the plan changes{org.allow_notes ? " · notes are visible to everyone with this link" : ""}</footer>
@@ -163,10 +194,10 @@ export default function SharedOrgChart() {
   );
 }
 
-function Card({ p, big, depts, size, direct, notes, showPay, active, onSelect, onDrill, allowNotes }) {
+function Card({ p, depts, size, direct, notes, showPay, active, onPath, isOpen, onSelect, onToggle, allowNotes }) {
   const c = deptColor(p.department, depts);
   return (
-    <div className={"oc-card" + (big ? " big" : "") + (active ? " active" : "") + (p.change ? ` ch-${p.change}` : "")}>
+    <div id={`oc-p-${p.id}`} className={"oc-card" + (active ? " active" : onPath ? " path" : "") + (p.change ? ` ch-${p.change}` : "")}>
       <button className="oc-card-main" onClick={onSelect} aria-label={`${p.name}: details and notes`}>
         <span className="oc-avatar" style={{ background: c }}>{initials(p.name)}</span>
         <span className="oc-who">
@@ -181,12 +212,11 @@ function Card({ p, big, depts, size, direct, notes, showPay, active, onSelect, o
         </span>
         {allowNotes && notes > 0 && <span className="oc-notes" title={`${notes} note${notes === 1 ? "" : "s"}`}>{notes}</span>}
       </button>
-      {direct > 0 && onDrill && (
-        <button className="oc-drill" onClick={onDrill}>
-          View team <span>{direct} direct{size > direct ? ` · ${size} total` : ""}</span> ↓
+      {direct > 0 && (
+        <button className={"oc-drill" + (isOpen ? " open" : "")} onClick={onToggle} aria-expanded={isOpen}>
+          {isOpen ? "▾ Hide team" : "▸ Team"} <span>{direct} direct{size > direct ? ` · ${size} total` : ""}</span>
         </button>
       )}
-      {direct > 0 && !onDrill && <div className="oc-drill static">{direct} direct{size > direct ? ` · ${size} in team` : ""}</div>}
     </div>
   );
 }
@@ -269,10 +299,10 @@ function Shell({ children }) {
 }
 
 const CSS = `
-.oc{--bg:#f6f7f9;--surface:#fff;--surface2:#f1f3f6;--text:#14171c;--text2:#4a515c;--text3:#7a828e;--line:#e2e5ea;--accent:#2f5fd0;--accent-ink:#1e46a8;--new:#0f8a6c;--removed:#c23b3b;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
+.oc{--bg:#f6f7f9;--surface:#fff;--surface2:#f1f3f6;--text:#14171c;--text2:#4a515c;--text3:#7a828e;--line:#e2e5ea;--line2:#c9ced6;--accent:#2f5fd0;--accent-ink:#1e46a8;--new:#0f8a6c;--removed:#c23b3b;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
   min-height:100vh;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;
   padding:20px max(16px,env(safe-area-inset-left,0px)) 32px max(16px,env(safe-area-inset-right,0px));box-sizing:border-box}
-@media (prefers-color-scheme:dark){.oc{--bg:#0f1115;--surface:#171a20;--surface2:#1e222a;--text:#eceef1;--text2:#b5bcc6;--text3:#8a929e;--line:#2a2f38;--accent:#6b93f2;--accent-ink:#9db8f7;--new:#3fc39f;--removed:#ef6b6b;--shadow:none}}
+@media (prefers-color-scheme:dark){.oc{--bg:#0f1115;--surface:#171a20;--surface2:#1e222a;--text:#eceef1;--text2:#b5bcc6;--text3:#8a929e;--line:#2a2f38;--line2:#3a404b;--accent:#6b93f2;--accent-ink:#9db8f7;--new:#3fc39f;--removed:#ef6b6b;--shadow:none}}
 .oc *{box-sizing:border-box}
 :where(.oc) button{font:inherit;color:inherit;cursor:pointer}
 .oc-top{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;max-width:1400px;margin:0 auto 14px}
@@ -288,17 +318,11 @@ const CSS = `
 .oc-results b{display:block;font-size:13px}.oc-results span{font-size:12px;color:var(--text3)}
 .oc-btn{padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13px}
 .oc-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.oc-btn:disabled{opacity:.6;cursor:default}
-.oc-trail{display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-width:1400px;margin:0 auto 14px;font-size:13px}
-.oc-trail button{border:0;background:none;padding:4px 6px;border-radius:6px;color:var(--accent-ink)}
-.oc-trail button.on{color:var(--text);font-weight:600}.oc-trail button:hover{background:var(--surface2)}
-.oc-trail i{font-style:normal;color:var(--text3);margin:0 2px}
 .oc-up{margin-left:auto;border:1px solid var(--line)!important;background:var(--surface)!important;color:var(--text)!important;padding:5px 10px!important}
 .oc-body{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .oc-body.with-panel{grid-template-columns:minmax(0,1fr) 380px}
 .oc-main{min-width:0}
-.oc-lead{display:flex;flex-direction:column;align-items:center}
 .oc-stem{width:1px;height:20px;background:var(--line)}
-.oc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding-top:12px;border-top:1px solid var(--line)}
 .oc-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;min-width:0;position:relative}
 .oc-card.big{width:min(420px,100%)}
 .oc-card.active{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 25%,transparent)}
@@ -339,9 +363,31 @@ const CSS = `
 .oc-form input,.oc-form textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit;resize:vertical}
 .oc-err{color:var(--removed);font-size:12.5px}
 .oc-empty{display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;min-height:50vh;color:var(--text2);text-align:center}
-.oc-empty.small{min-height:0;padding:24px;border-top:1px solid var(--line)}
 .oc-foot{max-width:1400px;margin:24px auto 0;color:var(--text3);font-size:12px}
+
+.oc-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:1400px;margin:0 auto 12px}
+.oc-btn.sm{padding:5px 10px;font-size:12.5px}
+.oc-zoom{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+.oc-hint{margin-left:auto;font-size:12px;color:var(--text3)}
+.oc-canvas{overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px 12px;max-height:calc(100vh - 210px);min-height:320px}
+.oc-tree ul{padding-top:20px;position:relative;display:flex;justify-content:center;margin:0;padding-left:0}
+.oc-tree>ul{padding-top:0;width:max-content;min-width:100%}
+.oc-tree li{list-style:none;position:relative;padding:20px 6px 0;display:flex;flex-direction:column;align-items:center}
+.oc-tree li::before,.oc-tree li::after{content:'';position:absolute;top:0;right:50%;width:50%;height:20px;border-top:1px solid var(--line2)}
+.oc-tree li::after{right:auto;left:50%;border-left:1px solid var(--line2)}
+.oc-tree li:only-child::before,.oc-tree li:only-child::after{display:none}
+.oc-tree li:only-child{padding-top:0}
+.oc-tree li:first-child::before,.oc-tree li:last-child::after{border:0 none}
+.oc-tree li:last-child::before{border-right:1px solid var(--line2);border-radius:0 8px 0 0}
+.oc-tree li:first-child::after{border-radius:8px 0 0 0}
+.oc-tree ul ul::before{content:'';position:absolute;top:0;left:50%;width:0;height:20px;border-left:1px solid var(--line2)}
+.oc-tree>ul>li:only-child{padding-top:0}
+.oc-tree .oc-card{width:236px}
+.oc-stack{display:grid;grid-template-columns:repeat(var(--cols),236px);gap:8px;padding:8px;border:1px dashed var(--line2);border-radius:12px}
+.oc-card.path{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.oc-drill.open{color:var(--text2)}
 @media (max-width:900px){.oc-body.with-panel{grid-template-columns:minmax(0,1fr)}
+  .oc-hint{display:none}.oc-canvas{max-height:none}
   .oc-panel{position:fixed;inset:auto 0 0 0;max-height:80vh;border-radius:16px 16px 0 0;z-index:30;padding-bottom:max(16px,env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.2)}
   .oc-search input{width:100%}.oc-tools{width:100%}.oc-search{flex:1}}
 `;
