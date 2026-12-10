@@ -36,12 +36,25 @@ test('zbb share: plan_changes marks removed and new', () => {
 test('zbb share: pay and roles only when the link allows, never the internal note', () => {
   const o = buildOrg(people, { view: 'plan', show_pay: true, show_roles: true }, { PHP: 0.02 });
   const ceo = o.find((p) => p.id === 'ceo');
-  assert.deepEqual(ceo.pay, { currency: 'USD', salary: 300000, bonus: 50000, usd: 350000 });
+  assert.deepEqual(ceo.pay, { currency: 'USD', current: 280000, salary: 300000, bonus: 50000, months: 12, current_usd: 280000, plan_usd: 350000, change_pct: 7.1 });
   assert.deepEqual(ceo.responsibilities, ['Run it']);
-  assert.equal(o.find((p) => p.id === 'mgr').pay.usd, 24000);
+  assert.equal(o.find((p) => p.id === 'mgr').pay.plan_usd, 24000);
   assert.equal(ceo.note, undefined);
   const cur = buildOrg(people, { view: 'current', show_pay: true });
-  assert.equal(cur.find((p) => p.id === 'ceo').pay.salary, 280000);
+  const neu = cur.find((p) => p.id === 'new').pay;
+  assert.equal(neu.current, null); assert.equal(neu.plan_usd, 180000);
+  const vp = cur.find((p) => p.id === 'vp').pay;            // removed: paid 0 months, no % change
+  assert.equal(vp.current, 200000); assert.equal(vp.plan_usd, 0); assert.equal(vp.change_pct, null);
+  assert.equal(buildOrg(people, { view: 'current' })[0].pay, undefined);
+});
+
+test('zbb share: note edit keys are hashed and checked by shape', () => {
+  const { hashKey, KEY_RE } = require('../src/lib/zbb-share');
+  const k = newToken();
+  assert.match(k, KEY_RE);
+  assert.equal(hashKey(k).length, 64);
+  assert.notEqual(hashKey(k), hashKey(newToken()));
+  assert.doesNotMatch('../x', KEY_RE);
 });
 
 test('zbb share: notes are trimmed and tokens are URL-safe', () => {
