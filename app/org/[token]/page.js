@@ -81,6 +81,8 @@ export default function SharedOrgChart() {
     if (started.current || !people.length) return;
     started.current = true;
     setOpen(new Set((kids.get("root") || []).map((p) => p.id)));
+    const top = (kids.get("root") || [])[0];
+    if (top) setTimeout(() => { const el = document.getElementById(`oc-p-${top.id}`); if (el) el.scrollIntoView({ block: "nearest", inline: "center" }); }, 80);
   }, [people, kids]);
 
   const reveal = useCallback((id) => {
@@ -100,6 +102,27 @@ export default function SharedOrgChart() {
   };
   const ancestors = (p) => { const out = []; let m = p.manager_id ? byId.get(p.manager_id) : null; let g = 0; while (m && g++ < 60) { out.push(m.id); m = m.manager_id ? byId.get(m.manager_id) : null; } return out; };
   const jumpTo = (p) => { setQ(""); setOpen((s) => new Set([...s, ...ancestors(p)])); setSelected(p.id); reveal(p.id); };
+  const fit = () => {
+    const c = scroller.current, t = c?.querySelector(".oc-tree");
+    if (!c || !t) return;
+    // Measure the people, not the canvas-wide wrapper, and undo the current zoom.
+    const lis = [...t.querySelectorAll(":scope > ul > li")];
+    if (!lis.length) return;
+    const r = lis.reduce((m, li) => { const b = li.getBoundingClientRect(); return { l: Math.min(m.l, b.left), r: Math.max(m.r, b.right), h: Math.max(m.h, b.height) }; }, { l: Infinity, r: -Infinity, h: 0 });
+    const w = (r.r - r.l) / zoom, h = r.h / zoom;
+    const z = Math.max(0.3, Math.min(1, (c.clientWidth - 24) / w, (c.clientHeight - 24) / h));
+    setZoom(+z.toFixed(2));
+    setTimeout(() => { c.scrollLeft = (c.scrollWidth - c.clientWidth) / 2; c.scrollTop = 0; }, 30);
+  };
+  // Drag the empty background to pan around a big chart.
+  const pan = useRef(null);
+  const onDown = (e) => {
+    if (e.button !== 0 || e.target.closest("button,a,input,textarea")) return;
+    const c = scroller.current; pan.current = { x: e.clientX, y: e.clientY, l: c.scrollLeft, t: c.scrollTop };
+    c.classList.add("panning");
+  };
+  const onMove = (e) => { const p = pan.current; if (!p) return; const c = scroller.current; c.scrollLeft = p.l - (e.clientX - p.x); c.scrollTop = p.t - (e.clientY - p.y); };
+  const onUp = () => { pan.current = null; scroller.current?.classList.remove("panning"); };
   const expandAll = () => setOpen(new Set(people.filter((p) => (kids.get(p.id) || []).length).map((p) => p.id)));
   const collapseAll = () => setOpen(new Set((kids.get("root") || []).map((p) => p.id)));
   const matches = q.trim() ? people.filter((p) => `${p.name} ${p.title || ""} ${p.department || ""}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 12) : [];
@@ -167,17 +190,18 @@ export default function SharedOrgChart() {
       <div className="oc-bar">
         <button className="oc-btn sm" onClick={expandAll}>Expand all</button>
         <button className="oc-btn sm" onClick={collapseAll}>Collapse all</button>
+        <button className="oc-btn sm" onClick={fit}>Fit to screen</button>
         <span className="oc-zoom">
           <button className="oc-btn sm" onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.1).toFixed(2)))} aria-label="Zoom out">−</button>
           <span>{Math.round(zoom * 100)}%</span>
           <button className="oc-btn sm" onClick={() => setZoom((z) => Math.min(1.4, +(z + 0.1).toFixed(2)))} aria-label="Zoom in">+</button>
         </span>
-        <span className="oc-hint">Click a card for details and notes · “Team” opens or closes someone's reports</span>
+        <span className="oc-hint">Click a card for details and notes · “Team” opens or closes someone's reports · drag to move around</span>
       </div>
 
       <div className={"oc-body" + (sel ? " with-panel" : "")}>
         <main className="oc-main">
-          <div className="oc-canvas" ref={scroller}>
+          <div className="oc-canvas" ref={scroller} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp}>
             <div className="oc-tree" style={{ zoom }}>
               <ul>{roots.map((p) => branch(p))}</ul>
             </div>
@@ -304,8 +328,16 @@ const CSS = `
   padding:20px max(16px,env(safe-area-inset-left,0px)) 32px max(16px,env(safe-area-inset-right,0px));box-sizing:border-box}
 @media (prefers-color-scheme:dark){.oc{--bg:#0f1115;--surface:#171a20;--surface2:#1e222a;--text:#eceef1;--text2:#b5bcc6;--text3:#8a929e;--line:#2a2f38;--line2:#3a404b;--accent:#6b93f2;--accent-ink:#9db8f7;--new:#3fc39f;--removed:#ef6b6b;--shadow:none}}
 .oc *{box-sizing:border-box}
+@media (min-width:901px){
+  .oc{height:100vh;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-bottom:12px}
+  .oc-body{flex:1;min-height:0}
+  .oc-main{display:flex;flex-direction:column;min-height:0}
+  .oc-canvas{flex:1;max-height:none!important;height:100%}
+  .oc-panel{position:static!important;max-height:100%!important}
+}
+.oc-canvas{cursor:grab}.oc-canvas.panning{cursor:grabbing;user-select:none}
 :where(.oc) button{font:inherit;color:inherit;cursor:pointer}
-.oc-top{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;max-width:1400px;margin:0 auto 14px}
+.oc-top{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:0 0 14px}
 .oc-brand{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text3)}
 .oc-title h1{margin:2px 0 6px;font-size:24px;line-height:1.2;text-wrap:balance}
 .oc-meta{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--text3);font-size:12.5px}
@@ -319,7 +351,7 @@ const CSS = `
 .oc-btn{padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13px}
 .oc-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.oc-btn:disabled{opacity:.6;cursor:default}
 .oc-up{margin-left:auto;border:1px solid var(--line)!important;background:var(--surface)!important;color:var(--text)!important;padding:5px 10px!important}
-.oc-body{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.oc-body{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .oc-body.with-panel{grid-template-columns:minmax(0,1fr) 380px}
 .oc-main{min-width:0}
 .oc-stem{width:1px;height:20px;background:var(--line)}
@@ -363,9 +395,9 @@ const CSS = `
 .oc-form input,.oc-form textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit;resize:vertical}
 .oc-err{color:var(--removed);font-size:12.5px}
 .oc-empty{display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;min-height:50vh;color:var(--text2);text-align:center}
-.oc-foot{max-width:1400px;margin:24px auto 0;color:var(--text3);font-size:12px}
+.oc-foot{margin:10px 0 0;color:var(--text3);font-size:12px}
 
-.oc-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:1400px;margin:0 auto 12px}
+.oc-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px}
 .oc-btn.sm{padding:5px 10px;font-size:12.5px}
 .oc-zoom{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
 .oc-hint{margin-left:auto;font-size:12px;color:var(--text3)}
