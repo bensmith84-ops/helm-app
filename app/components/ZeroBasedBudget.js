@@ -229,6 +229,12 @@ export default function ZeroBasedBudget({ isMobile }) {
     await load();
     setToast(`Imported ${r.imported} people.${r.missing_fx?.length ? ` Add FX rates for ${r.missing_fx.join(", ")}.` : ""}`);
   };
+  const importRoles = async (rows, overwrite) => {
+    const r = await call({ action: "import_roles", plan_id: plan.id, rows, overwrite });
+    const by = new Map(r.people.map((p) => [p.id, p]));
+    setData((d) => ({ ...d, people: d.people.map((p) => by.get(p.id) || p) }));
+    setToast(`Roles & KPIs: ${r.updated} people updated${r.kept ? `, ${r.kept} kept what they already had` : ""}${r.not_found.length ? `; not found: ${r.not_found.slice(0, 5).join(", ")}${r.not_found.length > 5 ? ` and ${r.not_found.length - 5} more` : ""}` : ""}.`);
+  };
   const saveLine = async (line) => {
     const r = await call({ action: "save_line", plan_id: plan.id, line });
     setData((d) => ({ ...d, lines: line.id ? d.lines.map((l) => (l.id === r.line.id ? r.line : l)) : [...d.lines, r.line] }));
@@ -388,7 +394,7 @@ export default function ZeroBasedBudget({ isMobile }) {
 
       {tab === "summary" && <Summary totals={totals} year={year} />}
       {tab === "people" && <People planId={plan.id} planName={plan.name} people={data.people} ctx={ctx} settings={settings} year={year} savePerson={wrap(savePerson)} deletePerson={wrap(deletePerson)}
-        bulkPeople={wrap(bulkPeople)} importPeople={wrap(importPeople)} saveSettings={wrap(saveSettings)} isMobile={isMobile} totals={totals} setToast={setToast} />}
+        bulkPeople={wrap(bulkPeople)} importPeople={wrap(importPeople)} importRoles={wrap(importRoles)} saveSettings={wrap(saveSettings)} isMobile={isMobile} totals={totals} setToast={setToast} />}
       {tab === "lines" && <Lines basis={settings.baseline_basis} lines={data.lines.filter((l) => l.category === COGS || !hidden.includes(l.category || ""))} planId={plan.id} categories={data.categories} saveLine={wrap(saveLine)} bulkLines={wrap(bulkLines)} deleteLine={wrap(deleteLine)} isMobile={isMobile} setToast={setToast} allLines={data.lines} />}
       {tab === "compare" && <CompareVersions year={year} versions={data.versions || []} currentId={plan.id} onOpen={(id) => { setTab("summary"); switchVersion(id); }} />}
       {tab === "removed" && <Removed people={data.people} lines={data.lines.filter((l) => l.category !== COGS && !hidden.includes(l.category || ""))} ctx={ctx} />}
@@ -459,7 +465,7 @@ function Summary({ totals, year }) {
 }
 
 // ── People: org chart + table ───────────────────────────────────────────────
-function People({ planId, planName, people, ctx, settings, year, savePerson, deletePerson, bulkPeople, importPeople, saveSettings, isMobile, totals, setToast }) {
+function People({ planId, planName, people, ctx, settings, year, savePerson, deletePerson, bulkPeople, importPeople, importRoles, saveSettings, isMobile, totals, setToast }) {
   const [view, setView] = useState("chart");
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("");
@@ -640,7 +646,7 @@ function People({ planId, planName, people, ctx, settings, year, savePerson, del
           </div>
         </div>
       )}
-      {shown.length > 0 && view === "roles" && <RolesKpis people={shown.filter(match)} byId={byId} setEdit={setEdit} />}
+      {shown.length > 0 && view === "roles" && <RolesKpis people={shown.filter(match)} byId={byId} setEdit={setEdit} importRoles={importRoles} setToast={setToast} />}
       {shown.length > 0 && view !== "roles" && (view === "chart"
         ? <BoxChart noteCounts={noteCounts} people={shown} kids={kids} subtree={subtree} byId={byId} ctx={ctx} match={match} filtering={!!(q || dept)} set={set} setEdit={setEdit} addRole={addRole} reassign={reassign} />
         : <PeopleTable people={shown.filter(match)} byId={byId} ctx={ctx} set={set} setEdit={setEdit} bulkPeople={bulkPeople} year={year} />)}
@@ -910,8 +916,38 @@ function BoxChart({ noteCounts, people, kids, subtree, byId, ctx, match, filteri
 }
 
 // Everyone's role in one place: responsibilities and KPIs by department, gaps flagged.
-function RolesKpis({ people, byId, setEdit }) {
+function RolesKpis({ people, byId, setEdit, importRoles, setToast }) {
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [pending, setPending] = useState(null);   // { file, rows }
+  const [overwrite, setOverwrite] = useState(false);
+  const fileRef = useRef(null);
+  // Columns: Name, Accountabilities (or Responsibilities; one per line), KPI 1..n with Target 1..n.
+  const onFile = async (f) => {
+    if (!f) return;
+    try {
+      const X = await loadXLSX();
+      const wb = X.read(await f.arrayBuffer(), { type: "array" });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const grid = X.utils.sheet_to_json(ws, { header: 1, raw: false, defval: null });
+      const hi = grid.findIndex((r) => (r || []).some((c) => /^name$/i.test(String(c || "").trim())));
+      if (hi < 0) throw new Error("Couldn't find a header row with a Name column.");
+      const H = grid[hi].map((c) => String(c || "").trim());
+      const nameC = H.findIndex((h) => /^name$/i.test(h));
+      const respC = H.findIndex((h) => /accountabilit|responsibilit/i.test(h));
+      const kpiCols = H.map((h, i) => [h, i]).filter(([h]) => /^kpi\s*\d*$/i.test(h)).map(([h, i]) => {
+        const n = (h.match(/\d+/) || [""])[0];
+        return { i, t: H.findIndex((x) => new RegExp(`^target\\s*${n}$`, "i").test(x)) };
+      });
+      const rows = grid.slice(hi + 1).filter((r) => r && r[nameC]).map((r) => ({
+        name: String(r[nameC]).trim(),
+        responsibilities: respC >= 0 && r[respC] ? String(r[respC]).split(/\r?\n/).map((x) => x.replace(/^[-•*]\s*/, "").trim()).filter(Boolean) : [],
+        kpis: kpiCols.map(({ i, t }) => ({ name: r[i] ? String(r[i]).trim() : "", target: t >= 0 && r[t] != null ? String(r[t]).trim() : "" })).filter((k) => k.name),
+      })).filter((r) => r.responsibilities.length || r.kpis.length);
+      if (!rows.length) throw new Error("No rows with accountabilities or KPIs found.");
+      setPending({ file: f.name, rows });
+    } catch (e) { setToast(e.message); }
+    if (fileRef.current) fileRef.current.value = "";
+  };
   const list = people.filter((p) => !gapsOnly || !respOf(p).length || !kpisOf(p).length);
   const groups = {};
   for (const p of list) (groups[p.department || "No department"] ||= []).push(p);
@@ -922,7 +958,17 @@ function RolesKpis({ people, byId, setEdit }) {
         <span><b style={{ color: T.text }}>{done}</b> of {people.length} have both responsibilities and KPIs.</span>
         <label style={{ display: "flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={gapsOnly} onChange={(e) => setGapsOnly(e.target.checked)} /> Only show gaps</label>
         <span>Click anyone to edit.</span>
+        <button onClick={() => fileRef.current?.click()} style={{ ...btn(false), marginLeft: "auto" }}>Import roles & KPIs</button>
+        <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => onFile(e.target.files?.[0])} />
       </div>
+      {pending && (
+        <div style={{ ...card(), padding: "10px 12px", marginBottom: 12, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12.5, color: T.text2 }}>
+          <span><b style={{ color: T.text }}>{pending.file}</b>: {pending.rows.length} people with accountabilities or KPIs, matched by name to this version.</span>
+          <label style={{ display: "flex", gap: 5, alignItems: "center" }}><input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} /> Replace what people already have</label>
+          <button style={btn(true)} onClick={async () => { await importRoles(pending.rows, overwrite); setPending(null); setOverwrite(false); }}>Import</button>
+          <button style={btn(false)} onClick={() => { setPending(null); setOverwrite(false); }}>Cancel</button>
+        </div>
+      )}
       {Object.keys(groups).sort().map((d) => (
         <div key={d} style={{ marginBottom: 14 }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: T.text2, margin: "0 0 6px", textTransform: "uppercase", letterSpacing: ".04em" }}>{d} <span style={{ color: T.text3, fontWeight: 400 }}>{groups[d].length}</span></div>
