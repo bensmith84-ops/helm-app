@@ -3,6 +3,8 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { T as TK } from "../tokens";
+import { canSeeZbb } from "../lib/zbbAccess";
+import SupportCost from "./SupportCost";
 
 const STATUS_COLORS = { open: "#3b82f6", pending: "#f59e0b", waiting: "#8b5cf6", resolved: "#22c55e", closed: "#6b7280" };
 const PRIORITY_COLORS = { urgent: "#ef4444", high: "#f97316", medium: "#f59e0b", low: "#6b7280" };
@@ -81,7 +83,7 @@ function commentDeepLink(mention) {
 }
 
 export default function SupportView() {
-  const { orgId } = useAuth();
+  const { orgId, user: authUser, profile: authProfile } = useAuth();
   const T = TK;
   const [tab, setTab] = useState("inbox");
   const [tickets, setTickets] = useState([]);
@@ -3145,6 +3147,7 @@ export default function SupportView() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
               <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>📊 Support Analytics</h2>
             </div>
+            {canSeeZbb(authUser?.email || authProfile?.email || user?.email) && <SupportCost T={T} />}
             {/* KPI Cards */}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 10, marginBottom: 20 }}>
               {[

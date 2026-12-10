@@ -239,6 +239,48 @@ module.exports = function (app, { pool }) {
         return rows[0] || null;
       };
 
+      // Customer Delight cost per ticket: the department's salary account in QuickBooks
+      // (60013 Customer Success) over tickets closed in Gorgias, by month.
+      if (action === 'cx_cost') {
+        const months = int(b.months, 3, 36, 12);
+        const acct = /^\d{4,6}$/.test(String(b.account || '')) ? String(b.account) : '60013';
+        const now = new Date();
+        const list = Array.from({ length: months }, (_, k) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1) + k, 1)); return d.toISOString().slice(0, 7); });
+        const { rows: cost } = await pool.query(
+          `SELECT period_month AS month, min(account_name) AS account, sum(amount)::float AS amount, max(synced_at) AS synced_at
+             FROM qbo_pl_monthly WHERE org_id = $1 AND account_name LIKE $2 AND period_month = ANY($3) GROUP BY period_month`,
+          [ORG, `${acct} %`, list]);
+        const { rows: cached } = await pool.query(`SELECT month, tickets_closed, source, fetched_at FROM cx_ticket_stats WHERE org_id = $1 AND month = ANY($2)`, [ORG, list]);
+        const have = new Map(cached.map((r) => [r.month, r]));
+        const fresh = new Set(list.slice(-2)); // this month and last can still change
+        let error = null;
+        if (b.refresh !== false) {
+          const { ticketsClosed } = require('../lib/gorgias-stats');
+          for (const m of list) {
+            if (have.has(m) && !fresh.has(m) && !b.force) continue;
+            const [y, mo] = m.split('-').map(Number);
+            const start = new Date(Date.UTC(y, mo - 1, 1)).toISOString();
+            const end = new Date(Math.min(Date.UTC(y, mo, 1), Date.now())).toISOString();
+            try {
+              const r = await ticketsClosed({ start, end });
+              await pool.query(
+                `INSERT INTO cx_ticket_stats (org_id, month, tickets_closed, source, fetched_at) VALUES ($1, $2, $3, $4, now())
+                 ON CONFLICT (org_id, month) DO UPDATE SET tickets_closed = EXCLUDED.tickets_closed, source = EXCLUDED.source, fetched_at = now()`,
+                [ORG, m, r.value, r.source]);
+              have.set(m, { month: m, tickets_closed: r.value, source: r.source, fetched_at: new Date().toISOString() });
+            } catch (e) { error = e.message; break; }
+          }
+        }
+        const byCost = new Map(cost.map((r) => [r.month, r]));
+        const thisMonth = now.toISOString().slice(0, 7);
+        const rows = list.map((m) => {
+          const c = byCost.get(m); const t = have.get(m);
+          const amount = c ? Math.round(c.amount * 100) / 100 : null; const tickets = t ? t.tickets_closed : null;
+          return { month: m, salaries: amount, tickets_closed: tickets, cost_per_ticket: amount != null && tickets ? Math.round((amount / tickets) * 100) / 100 : null, partial: m === thisMonth };
+        });
+        return res.json({ account: cost[0]?.account || `${acct} (no QuickBooks rows yet)`, rows, error });
+      }
+
       if (action === 'load') {
         const year = int(b.year, 2020, 2100, new Date().getFullYear() + 1);
         // A specific version, else the most recently changed version for the year.
