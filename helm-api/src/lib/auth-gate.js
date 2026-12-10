@@ -51,6 +51,7 @@ const PUBLIC = [
   ['POST', '/plm-reviews'],          // own auth, same as /rd-advisor
   ['POST', '/plm-lab'],              // own auth, same as /rd-advisor
   ['POST', '/public-form'],
+  ['POST', '/public-org'],          // zero-based budget share links; the token is the credential
 ];
 
 const SIGNED_IN = ['/auth/bind', '/whoami'];

@@ -1,0 +1,347 @@
+"use client";
+// Shared org chart (zero-based budget share link): /org/<token>, no Helm login.
+// Live from the plan: drill down into anyone's team, go back up through the
+// trail at the top, search for anyone, and leave notes on a person or on the
+// whole chart. What it shows (today's org or the plan, pay, responsibilities)
+// is set per link by the owner in Finance > Zero-Based Budget > People > Share.
+import { useEffect, useMemo, useState, useCallback } from "react";
+import { useParams } from "next/navigation";
+
+const API = process.env.NEXT_PUBLIC_HELM_API_URL || "https://helm-api-qp7o2dcl5a-uc.a.run.app";
+const NAME_KEY = "helm.orgshare.name";
+
+async function call(body) {
+  try {
+    const r = await fetch(`${API}/public-org`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? j : { error: j.error || "Something went wrong. Please try again." };
+  } catch { return { error: "Can't reach the server. Check your connection and try again." }; }
+}
+const money = (n, cur) => {
+  const v = Math.round(Number(n) || 0);
+  return cur && cur !== "USD" ? `${cur} ${v.toLocaleString("en-US")}` : `$${v.toLocaleString("en-US")}`;
+};
+const ago = (d) => {
+  const s = (Date.now() - new Date(d).getTime()) / 1000;
+  if (s < 60) return "just now"; if (s < 3600) return `${Math.floor(s / 60)}m ago`; if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+};
+const initials = (n) => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const PALETTE = ["#3b6fd8", "#0f8a6c", "#b5651d", "#8a4fbf", "#c23b5a", "#2b8ca8", "#6b7a1f", "#a14d8f", "#4a5fb3", "#b0462f"];
+const deptColor = (d, depts) => (d ? PALETTE[Math.max(0, depts.indexOf(d)) % PALETTE.length] : "#8a8f98");
+const VIEW_LABEL = { current: "Current org", plan: "Planned org", plan_changes: "Planned org, changes marked" };
+
+export default function SharedOrgChart() {
+  const { token } = useParams() || {};
+  const [state, setState] = useState({ loading: true });
+  const [focus, setFocus] = useState(null);      // whose team is shown; null = top
+  const [selected, setSelected] = useState(null); // person (or "general") in the side panel
+  const [q, setQ] = useState("");
+
+  const load = useCallback(async () => {
+    const r = await call({ action: "get", token });
+    setState(r.error ? { error: r.error } : { data: r });
+    return r;
+  }, [token]);
+  useEffect(() => { if (token) load(); }, [token, load]);
+
+  const data = state.data;
+  const people = data?.people || [];
+  const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
+  const kids = useMemo(() => {
+    const m = new Map();
+    for (const p of people) { const k = p.manager_id || "root"; if (!m.has(k)) m.set(k, []); m.get(k).push(p); }
+    return m;
+  }, [people]);
+  const teamSize = useMemo(() => {
+    const memo = new Map();
+    const size = (id, guard = 0) => {
+      if (memo.has(id)) return memo.get(id);
+      if (guard > 60) return 0;
+      const n = (kids.get(id) || []).reduce((s, c) => s + 1 + size(c.id, guard + 1), 0);
+      memo.set(id, n); return n;
+    };
+    for (const p of people) size(p.id);
+    return memo;
+  }, [people, kids]);
+  const sortTeam = useCallback((arr) => arr.slice().sort((a, b) => (teamSize.get(b.id) || 0) - (teamSize.get(a.id) || 0) || a.name.localeCompare(b.name)), [teamSize]);
+  const depts = useMemo(() => [...new Set(people.map((p) => p.department).filter(Boolean))].sort(), [people]);
+  const noteCount = useMemo(() => {
+    const m = new Map();
+    for (const n of data?.notes || []) { const k = n.person_id || "general"; m.set(k, (m.get(k) || 0) + 1); }
+    return m;
+  }, [data]);
+
+  // Start on the single person at the top, if there is one.
+  useEffect(() => {
+    const roots = kids.get("root") || [];
+    if (focus === null && roots.length === 1 && (kids.get(roots[0].id) || []).length) setFocus(roots[0].id);
+  }, [kids]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const trail = useMemo(() => {
+    const out = []; let p = focus ? byId.get(focus) : null; let g = 0;
+    while (p && g++ < 60) { out.unshift(p); p = p.manager_id ? byId.get(p.manager_id) : null; }
+    return out;
+  }, [focus, byId]);
+  const level = focus ? sortTeam(kids.get(focus) || []) : sortTeam(kids.get("root") || []);
+  const lead = focus ? byId.get(focus) : null;
+  const matches = q.trim() ? people.filter((p) => `${p.name} ${p.title || ""} ${p.department || ""}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 12) : [];
+  const jumpTo = (p) => { setQ(""); setFocus(p.manager_id || null); setSelected(p.id); };
+  const drill = (p) => { setFocus(p.id); setSelected(null); };
+
+  if (state.loading) return <Shell><div className="oc-empty">Loading the org chart…</div></Shell>;
+  if (state.error) return <Shell><div className="oc-empty"><b>Org chart unavailable</b><span>{state.error}</span></div></Shell>;
+
+  const org = data.org;
+  const sel = selected === "general" ? "general" : selected ? byId.get(selected) : null;
+  const changes = { removed: people.filter((p) => p.change === "removed").length, new: people.filter((p) => p.change === "new").length };
+
+  return (
+    <Shell>
+      <header className="oc-top">
+        <div className="oc-title">
+          <div className="oc-brand">Earth Breeze</div>
+          <h1>{org.title}</h1>
+          <div className="oc-meta">
+            <span>{VIEW_LABEL[org.view] || "Org chart"}{org.view !== "current" && org.year ? ` · FY ${org.year}` : ""}</span>
+            <span>{people.length} {people.length === 1 ? "person" : "people"}</span>
+            {org.view === "plan_changes" && (changes.new || changes.removed) ? <span>{changes.new} new · {changes.removed} removed</span> : null}
+            {org.allow_notes && <span>{(data.notes || []).length} {(data.notes || []).length === 1 ? "note" : "notes"}</span>}
+          </div>
+        </div>
+        <div className="oc-tools">
+          <div className="oc-search">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find someone…" aria-label="Find someone" />
+            {matches.length > 0 && (
+              <div className="oc-results" role="listbox">
+                {matches.map((p) => (
+                  <button key={p.id} onClick={() => jumpTo(p)} role="option">
+                    <b>{p.name}</b><span>{[p.title, p.department].filter(Boolean).join(" · ")}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {org.allow_notes && <button className="oc-btn" onClick={() => setSelected("general")}>Notes on the whole chart{noteCount.get("general") ? ` (${noteCount.get("general")})` : ""}</button>}
+        </div>
+      </header>
+
+      <nav className="oc-trail" aria-label="Where you are">
+        <button onClick={() => { setFocus(null); setSelected(null); }} className={!focus ? "on" : ""}>Top</button>
+        {trail.map((p) => (
+          <span key={p.id}><i aria-hidden>›</i><button onClick={() => drill(p)} className={p.id === focus ? "on" : ""}>{p.name}</button></span>
+        ))}
+        {lead && <button className="oc-up" onClick={() => { setFocus(lead.manager_id || null); setSelected(lead.id); }}>↑ Up a level</button>}
+      </nav>
+
+      <div className={"oc-body" + (sel ? " with-panel" : "")}>
+        <main className="oc-main">
+          {lead && (
+            <div className="oc-lead">
+              <Card p={lead} big depts={depts} size={teamSize.get(lead.id) || 0} direct={(kids.get(lead.id) || []).length} notes={noteCount.get(lead.id) || 0}
+                showPay={org.show_pay} active={selected === lead.id} onSelect={() => setSelected(lead.id)} allowNotes={org.allow_notes} />
+              <div className="oc-stem" aria-hidden />
+            </div>
+          )}
+          {level.length ? (
+            <div className="oc-grid">
+              {level.map((p) => (
+                <Card key={p.id} p={p} depts={depts} size={teamSize.get(p.id) || 0} direct={(kids.get(p.id) || []).length} notes={noteCount.get(p.id) || 0}
+                  showPay={org.show_pay} active={selected === p.id} onSelect={() => setSelected(p.id)} onDrill={() => drill(p)} allowNotes={org.allow_notes} />
+              ))}
+            </div>
+          ) : <div className="oc-empty small">{lead ? `${lead.name} has no direct reports.` : "Nobody to show."}</div>}
+        </main>
+        {sel && (
+          <Panel key={selected} sel={sel} org={org} byId={byId} kids={kids} notes={(data.notes || []).filter((n) => (sel === "general" ? !n.person_id : n.person_id === sel.id))}
+            token={token} onClose={() => setSelected(null)} onDrill={(p) => drill(p)} onSelect={(id) => setSelected(id)} onPosted={load} teamSize={teamSize} />
+        )}
+      </div>
+      <footer className="oc-foot">Shared from Helm · updates live as the plan changes{org.allow_notes ? " · notes are visible to everyone with this link" : ""}</footer>
+    </Shell>
+  );
+}
+
+function Card({ p, big, depts, size, direct, notes, showPay, active, onSelect, onDrill, allowNotes }) {
+  const c = deptColor(p.department, depts);
+  return (
+    <div className={"oc-card" + (big ? " big" : "") + (active ? " active" : "") + (p.change ? ` ch-${p.change}` : "")}>
+      <button className="oc-card-main" onClick={onSelect} aria-label={`${p.name}: details and notes`}>
+        <span className="oc-avatar" style={{ background: c }}>{initials(p.name)}</span>
+        <span className="oc-who">
+          <b>{p.name}</b>
+          {p.title && <span className="oc-role">{p.title}</span>}
+          <span className="oc-tags">
+            {p.department && <span className="oc-dept" style={{ "--dc": c }}>{p.department}</span>}
+            {p.change === "new" && <span className="oc-chg new">New role</span>}
+            {p.change === "removed" && <span className="oc-chg removed">Removed</span>}
+            {showPay && p.pay && <span className="oc-pay">{money(p.pay.salary + (p.pay.bonus || 0), p.pay.currency)}</span>}
+          </span>
+        </span>
+        {allowNotes && notes > 0 && <span className="oc-notes" title={`${notes} note${notes === 1 ? "" : "s"}`}>{notes}</span>}
+      </button>
+      {direct > 0 && onDrill && (
+        <button className="oc-drill" onClick={onDrill}>
+          View team <span>{direct} direct{size > direct ? ` · ${size} total` : ""}</span> ↓
+        </button>
+      )}
+      {direct > 0 && !onDrill && <div className="oc-drill static">{direct} direct{size > direct ? ` · ${size} in team` : ""}</div>}
+    </div>
+  );
+}
+
+function Panel({ sel, org, byId, kids, notes, token, onClose, onDrill, onSelect, onPosted, teamSize }) {
+  const general = sel === "general";
+  const [author, setAuthor] = useState(() => { try { return localStorage.getItem(NAME_KEY) || ""; } catch { return ""; } });
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const mgr = !general && sel.manager_id ? byId.get(sel.manager_id) : null;
+  const reports = !general ? (kids.get(sel.id) || []) : [];
+  const post = async () => {
+    setErr("");
+    if (!author.trim()) { setErr("Add your name so others know who left the note."); return; }
+    if (!body.trim()) { setErr("Write a note first."); return; }
+    setBusy(true);
+    try { localStorage.setItem(NAME_KEY, author.trim()); } catch {}
+    const r = await call({ action: "note", token, person_id: general ? null : sel.id, author, body });
+    setBusy(false);
+    if (r.error) { setErr(r.error); return; }
+    setBody(""); onPosted();
+  };
+  return (
+    <aside className="oc-panel" aria-label={general ? "Notes on the whole chart" : `${sel.name} details`}>
+      <div className="oc-panel-head">
+        <div>
+          <h2>{general ? "Notes on the whole chart" : sel.name}</h2>
+          {!general && <div className="oc-sub">{[sel.title, sel.department].filter(Boolean).join(" · ")}</div>}
+        </div>
+        <button className="oc-x" onClick={onClose} aria-label="Close">×</button>
+      </div>
+      {!general && (
+        <div className="oc-facts">
+          {sel.change && <div><span>Plan</span><b>{sel.change === "new" ? "New role" : "Removed in the plan"}</b></div>}
+          <div><span>Reports to</span>{mgr ? <button className="oc-link" onClick={() => onSelect(mgr.id)}>{mgr.name}</button> : <b>—</b>}</div>
+          <div><span>Team</span><b>{reports.length} direct{(teamSize.get(sel.id) || 0) > reports.length ? `, ${teamSize.get(sel.id)} in total` : ""}</b>
+            {reports.length > 0 && <button className="oc-link" onClick={() => onDrill(sel)}>View team ↓</button>}</div>
+          {org.show_pay && sel.pay && (
+            <div><span>{org.view === "current" ? "Current pay" : "Plan pay"}</span>
+              <b>{money(sel.pay.salary, sel.pay.currency)}{sel.pay.bonus ? ` + ${money(sel.pay.bonus, sel.pay.currency)} bonus` : ""}{sel.pay.currency !== "USD" ? ` (≈ ${money(sel.pay.usd)})` : ""}</b></div>
+          )}
+        </div>
+      )}
+      {!general && org.show_roles && ((sel.responsibilities || []).length > 0 || (sel.kpis || []).length > 0) && (
+        <div className="oc-roles">
+          {(sel.responsibilities || []).length > 0 && (<><h3>Responsibilities</h3><ul>{sel.responsibilities.map((r, i) => <li key={i}>{r}</li>)}</ul></>)}
+          {(sel.kpis || []).length > 0 && (<><h3>KPIs</h3><ul>{sel.kpis.map((k, i) => <li key={i}>{k.name}{k.target ? <em> · {k.target}</em> : null}</li>)}</ul></>)}
+        </div>
+      )}
+      {org.allow_notes && (
+        <div className="oc-thread">
+          <h3>Notes {notes.length ? `(${notes.length})` : ""}</h3>
+          {notes.length === 0 && <div className="oc-none">No notes yet.</div>}
+          {notes.map((n) => (
+            <div key={n.id} className={"oc-note" + (n.resolved ? " resolved" : "")}>
+              <div className="oc-note-h"><b>{n.author}</b><span>{ago(n.created_at)}{n.resolved ? " · resolved" : ""}</span></div>
+              <div className="oc-note-b">{n.body}</div>
+            </div>
+          ))}
+          <div className="oc-form">
+            <input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Your name" maxLength={80} aria-label="Your name" />
+            <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={general ? "A note on the whole org chart…" : `A note about ${sel.name}'s role or team…`} rows={3} maxLength={2000} aria-label="Note" />
+            {err && <div className="oc-err">{err}</div>}
+            <button className="oc-btn primary" onClick={post} disabled={busy}>{busy ? "Posting…" : "Add note"}</button>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function Shell({ children }) {
+  return (
+    <div className="oc">
+      <style>{CSS}</style>
+      {children}
+    </div>
+  );
+}
+
+const CSS = `
+.oc{--bg:#f6f7f9;--surface:#fff;--surface2:#f1f3f6;--text:#14171c;--text2:#4a515c;--text3:#7a828e;--line:#e2e5ea;--accent:#2f5fd0;--accent-ink:#1e46a8;--new:#0f8a6c;--removed:#c23b3b;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
+  min-height:100vh;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;
+  padding:20px max(16px,env(safe-area-inset-left,0px)) 32px max(16px,env(safe-area-inset-right,0px));box-sizing:border-box}
+@media (prefers-color-scheme:dark){.oc{--bg:#0f1115;--surface:#171a20;--surface2:#1e222a;--text:#eceef1;--text2:#b5bcc6;--text3:#8a929e;--line:#2a2f38;--accent:#6b93f2;--accent-ink:#9db8f7;--new:#3fc39f;--removed:#ef6b6b;--shadow:none}}
+.oc *{box-sizing:border-box}
+:where(.oc) button{font:inherit;color:inherit;cursor:pointer}
+.oc-top{display:flex;gap:16px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;max-width:1400px;margin:0 auto 14px}
+.oc-brand{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text3)}
+.oc-title h1{margin:2px 0 6px;font-size:24px;line-height:1.2;text-wrap:balance}
+.oc-meta{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--text3);font-size:12.5px}
+.oc-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.oc-search{position:relative}
+.oc-search input{width:240px;max-width:100%;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:inherit}
+.oc-results{position:absolute;z-index:20;top:calc(100% + 4px);right:0;width:300px;max-width:90vw;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.15);overflow:hidden}
+.oc-results button{display:block;width:100%;text-align:left;padding:8px 12px;border:0;background:none;border-top:1px solid var(--line)}
+.oc-results button:first-child{border-top:0}.oc-results button:hover{background:var(--surface2)}
+.oc-results b{display:block;font-size:13px}.oc-results span{font-size:12px;color:var(--text3)}
+.oc-btn{padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:13px}
+.oc-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.oc-btn:disabled{opacity:.6;cursor:default}
+.oc-trail{display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-width:1400px;margin:0 auto 14px;font-size:13px}
+.oc-trail button{border:0;background:none;padding:4px 6px;border-radius:6px;color:var(--accent-ink)}
+.oc-trail button.on{color:var(--text);font-weight:600}.oc-trail button:hover{background:var(--surface2)}
+.oc-trail i{font-style:normal;color:var(--text3);margin:0 2px}
+.oc-up{margin-left:auto;border:1px solid var(--line)!important;background:var(--surface)!important;color:var(--text)!important;padding:5px 10px!important}
+.oc-body{max-width:1400px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.oc-body.with-panel{grid-template-columns:minmax(0,1fr) 380px}
+.oc-main{min-width:0}
+.oc-lead{display:flex;flex-direction:column;align-items:center}
+.oc-stem{width:1px;height:20px;background:var(--line)}
+.oc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding-top:12px;border-top:1px solid var(--line)}
+.oc-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;min-width:0;position:relative}
+.oc-card.big{width:min(420px,100%)}
+.oc-card.active{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 25%,transparent)}
+.oc-card.ch-removed{opacity:.72}.oc-card.ch-removed .oc-who b{text-decoration:line-through}
+.oc-card.ch-new{border-style:dashed;border-color:var(--new)}
+.oc-card-main{display:flex;gap:10px;align-items:flex-start;text-align:left;border:0;background:none;padding:12px;border-radius:12px;width:100%}
+.oc-avatar{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12.5px;font-weight:700}
+.oc-card.big .oc-avatar{width:44px;height:44px;font-size:14px}
+.oc-who{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.oc-who b{font-size:14px;overflow-wrap:anywhere}.oc-card.big .oc-who b{font-size:16px}
+.oc-role{font-size:12.5px;color:var(--text2);overflow-wrap:anywhere}
+.oc-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.oc-dept{font-size:11px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--dc) 14%,transparent);color:var(--text2)}
+.oc-chg{font-size:11px;padding:1px 7px;border-radius:999px;font-weight:600}
+.oc-chg.new{background:color-mix(in srgb,var(--new) 16%,transparent);color:var(--new)}
+.oc-chg.removed{background:color-mix(in srgb,var(--removed) 14%,transparent);color:var(--removed)}
+.oc-pay{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--surface2);color:var(--text2);font-variant-numeric:tabular-nums}
+.oc-notes{flex:none;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:11.5px;font-weight:700;display:grid;place-items:center}
+.oc-drill{border:0;border-top:1px solid var(--line);background:var(--surface2);padding:8px 12px;border-radius:0 0 12px 12px;text-align:left;font-size:12.5px;font-weight:600;color:var(--accent-ink)}
+.oc-drill span{font-weight:400;color:var(--text3)}.oc-drill:hover{background:color-mix(in srgb,var(--accent) 10%,var(--surface2))}
+.oc-drill.static{color:var(--text3);font-weight:400}
+.oc-panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:16px;align-self:start;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}
+.oc-panel-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.oc-panel h2{margin:0;font-size:17px}.oc-sub{color:var(--text2);font-size:13px;margin-top:2px}
+.oc-x{border:0;background:none;font-size:22px;line-height:1;color:var(--text3);padding:0 4px}
+.oc-facts{margin:14px 0 4px;display:grid;gap:8px}
+.oc-facts>div{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:13px}
+.oc-facts span{width:92px;color:var(--text3);font-size:12px}
+.oc-link{border:0;background:none;padding:0;color:var(--accent-ink);font-weight:600}
+.oc-roles h3,.oc-thread h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--text3);margin:16px 0 6px}
+.oc-roles ul{margin:0;padding-left:18px;color:var(--text2);font-size:13px;line-height:1.5}.oc-roles em{color:var(--text3);font-style:normal}
+.oc-none{color:var(--text3);font-size:13px}
+.oc-note{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+.oc-note.resolved{opacity:.6}
+.oc-note-h{display:flex;justify-content:space-between;gap:8px;font-size:12.5px}.oc-note-h span{color:var(--text3);white-space:nowrap}
+.oc-note-b{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;line-height:1.45}
+.oc-form{display:grid;gap:8px;margin-top:10px}
+.oc-form input,.oc-form textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit;resize:vertical}
+.oc-err{color:var(--removed);font-size:12.5px}
+.oc-empty{display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;min-height:50vh;color:var(--text2);text-align:center}
+.oc-empty.small{min-height:0;padding:24px;border-top:1px solid var(--line)}
+.oc-foot{max-width:1400px;margin:24px auto 0;color:var(--text3);font-size:12px}
+@media (max-width:900px){.oc-body.with-panel{grid-template-columns:minmax(0,1fr)}
+  .oc-panel{position:fixed;inset:auto 0 0 0;max-height:80vh;border-radius:16px 16px 0 0;z-index:30;padding-bottom:max(16px,env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.2)}
+  .oc-search input{width:100%}.oc-tools{width:100%}.oc-search{flex:1}}
+`;
