@@ -10,6 +10,7 @@ import { callReviews, getSupportHookInfo } from "../lib/rdAdvisor";
 import { buildReviewReportHtml, openReviewReport } from "../lib/reviewReport";
 import { Icon, Chip, Modal, Seg } from "./work/ui";
 import { LabProductPanel } from "./PLMLab";
+import { SurveyPanel, SurveyCompare, SurveyButton, SurveyChip, SV_CSS } from "./PLMSurveys";
 
 export const REVIEW_CATS = [
   ["laundry_sheets", "Laundry sheets"], ["laundry_detergent", "Laundry detergent"], ["dish_tabs", "Dish tabs"], ["stain_remover", "Stain remover"],
@@ -173,7 +174,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
 
   if (!products) return <div className="rv"><style>{CSS}</style><div style={{ color: "var(--ink3)", fontSize: 13 }}>Loading reviews…</div></div>;
   return <div className="rv">
-    <style>{CSS + PL_CSS}</style>
+    <style>{CSS + PL_CSS + SV_CSS}</style>
     <div className="rv-bar">
       <div className="rv-cats">{REVIEW_CATS.map(([k, l]) => <button key={k} className={"rv-cat" + (cat === k ? " on" : "")} onClick={() => setCat(k)}>{l}{counts[k] ? <small>{counts[k]}</small> : null}</button>)}</div>
       <span style={{ flex: 1 }} />
@@ -181,6 +182,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
       <button className="hw-btn" disabled={busy.suggest} onClick={() => setModal({ kind: "suggest" })}><Icon name="spark" size={14} />Suggest competitors</button>
       <button className="hw-btn" onClick={() => setModal({ kind: "csv" })}><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Upload CSV</button>
       <button className="hw-btn" onClick={() => setModal({ kind: "amazon" })} title="Import Amazon review topics from a Helium 10 or Amazon Customer Feedback file"><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Import Amazon topics</button>
+      <SurveyButton products={inCat.length ? inCat : products} run={run} onDone={reload} />
       <button className="hw-btn primary" disabled={busy.opps || analyzed < 2} title={analyzed < 2 ? "Analyse at least two products first" : ""} onClick={() => run("opps", { action: "opps", category: cat })}><Icon name="target" size={14} />{busy.opps ? "Scanning…" : "Find opportunities"}</button>
     </div>
     {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
@@ -192,6 +194,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
       <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}><button className="hw-btn primary" onClick={() => setModal({ kind: "suggest" })}><Icon name="spark" size={14} />Suggest products</button><button className="hw-btn" onClick={() => setModal({ kind: "add", ours: true })}>Add one of ours</button></div>
     </div> : <>
       <OppsPanel run={opps} busy={busy.opps} products={inCat} programs={programs} orgId={orgId} user={user} onStartProgram={onStartProgram} onOpenProgram={onOpenProgram} analyzed={analyzed} />
+      <SurveyCompare products={inCat} onOpen={(p) => setModal({ kind: "product", id: p.id })} />
       <div className="rv-card" style={{ padding: 0, background: "transparent", border: "none" }}>
         <div className="rv-grid">{inCat.map((p) => <ProductCard key={p.id} p={p} st={stats[p.id]} busy={busy} onOpen={() => setModal({ kind: "product", id: p.id })}
           onResearch={() => run("r" + p.id, { action: "research", product_id: p.id }).then((r) => r.success && run("a" + p.id, { action: "analyze", product_id: p.id }))}
@@ -290,11 +293,11 @@ function ProductCard({ p, st, busy, onOpen, onResearch, onAnalyze, onUnlink, rol
       {p.published_rating != null && <div style={{ textAlign: "right" }}><div style={{ fontWeight: 750, fontSize: 16 }}>{stars(p.published_rating)}</div><div style={{ fontSize: 11, color: "var(--ink3)" }}>{Number(p.published_count || 0).toLocaleString()} on retailers</div></div>}
     </div>
     <div className="rv-meta">{(() => { const cx = st?.cx_n || 0; const rv = (st?.n || 0) - cx; const rated = st?.rated_n ?? st?.n ?? 0;
-      return <>{rv || !cx ? <span>{rv ? `${rv.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span> : null}{cx ? <span>{cx.toLocaleString()} support tickets</span> : null}{rated ? <span>{Math.round((st.low_n / rated) * 100)}% 1–2★</span> : null}</>; })()}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}{p.amazon_insights && <span title={`Amazon's topics from about ${azReviews(p.amazon_insights) || "?"} Amazon reviews, ${fmtDate(p.amazon_insights.from)}–${fmtDate(p.amazon_insights.to)}`}>Amazon topics · {approx(azReviews(p.amazon_insights))} reviews</span>}</div>
+      return <>{rv || !cx ? <span>{rv ? `${rv.toLocaleString()} reviews in Helm` : "No reviews in Helm yet"}</span> : null}{cx ? <span>{cx.toLocaleString()} support tickets</span> : null}{rated ? <span>{Math.round((st.low_n / rated) * 100)}% 1–2★</span> : null}</>; })()}{p.analyzed_at && <span>Read {ago(p.analyzed_at)}</span>}{p.amazon_insights && <span title={`Amazon's topics from about ${azReviews(p.amazon_insights) || "?"} Amazon reviews, ${fmtDate(p.amazon_insights.from)}–${fmtDate(p.amazon_insights.to)}`}>Amazon topics · {approx(azReviews(p.amazon_insights))} reviews</span>}<SurveyChip p={p} /></div>
     {ins?.summary && <div style={{ fontSize: 12.8, color: "var(--ink2)", lineHeight: 1.45, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{ins.summary}</div>}
     {(topNeg || topPos) && <div className="rv-chips">{topNeg && <Chip t="coral">{topNeg.theme}</Chip>}{topPos && <Chip t="green">{topPos.theme}</Chip>}</div>}
     <div style={{ display: "flex", gap: 6, marginTop: "auto" }} onClick={(e) => e.stopPropagation()}>
-      {!st?.n || !p.researched_at ? <button className="hw-btn sm" disabled={working} onClick={onResearch}><Icon name="globe" size={13} />{working ? "Working…" : "Research & read"}</button>
+      {(!st?.n || !p.researched_at) && !(p.surveys || []).length ? <button className="hw-btn sm" disabled={working} onClick={onResearch}><Icon name="globe" size={13} />{working ? "Working…" : "Research & read"}</button>
         : <button className="hw-btn sm" disabled={working} onClick={onAnalyze}><Icon name="spark" size={13} />{working ? "Reading…" : p.insights ? "Read again" : "Read reviews"}</button>}
       {onUnlink && <><span style={{ flex: 1 }} /><button className="hw-btn ghost sm" title="Unlink from this program (the card and its reviews stay)" onClick={onUnlink}><Icon name="x" size={13} />Unlink</button></>}
     </div>
@@ -588,11 +591,12 @@ export function ProgramReviewsTab({ program, onOpenProgram }) {
     {list.length ? <div className="rv-grid">{list.map(card)}</div> : <div className="pl-empty">{ours ? "None of our products is linked yet. Link the product this program changes or replaces, so its reviews sit beside the work." : "No competitors linked yet. Link the products this program has to beat."}</div>}
   </section>;
   return <div className="rv" style={{ padding: "18px 28px 40px" }}>
-    <style>{CSS + PL_CSS}</style>
+    <style>{CSS + PL_CSS + SV_CSS}</style>
     <div className="pl-intro"><div><b>Customer reviews for this program</b><span>Our products and the competitors it is measured against. Each card keeps its own read-out, and the program's AI agents can use them.</span></div></div>
     {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
     {section("Ours", ours, true)}
     {section("Competitors", comps, false)}
+    <SurveyCompare products={linked} onOpen={(p) => setModal({ kind: "product", id: p.id })} />
     {modal?.kind === "pick" && <LinkPicker products={products} linked={linked} ours={modal.ours} onClose={() => setModal(null)} onSave={async (ids) => { const e = await linkCards(orgId, user?.id, program.id, ids); setModal(null); if (e) setErr(e); refresh(); }} />}
     {modal?.kind === "add" && <ProductForm initial={{ category: cat, is_ours: modal.ours }} programs={programs} existing={products} onClose={() => setModal(null)} onSaved={added} />}
     {modal?.kind === "product" && <ProductModal p={(products || []).find((x) => x.id === modal.id)} st={stats[modal.id]} programs={programs} busy={busy} run={run} onClose={() => { setModal(null); refresh(); }} onChanged={refresh} onOpenProgram={(pr) => { setModal(null); if (pr.id !== program.id) onOpenProgram?.(pr); }} />}
@@ -666,7 +670,7 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
     <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{expErr || (p.analyzed_at ? `Read-out from ${ago(p.analyzed_at)}` : "Not read yet")}</span>
     <button className="hw-btn" disabled={!ins} title={ins ? "A formatted report to save as PDF" : "Read the reviews first"} onClick={exportReport}><Icon name="download" size={14} />Export report</button>
     <button className="hw-btn" disabled={working} onClick={() => run("r" + p.id, { action: "research", product_id: p.id })}><Icon name="globe" size={14} />{busy["r" + p.id] ? "Researching…" : "Research the web"}</button>
-    <button className="hw-btn primary" disabled={working || (!st?.n && !p.amazon_insights)} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
+    <button className="hw-btn primary" disabled={working || (!st?.n && !p.amazon_insights && !(p.surveys || []).length)} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
   </>}>
     <div className={"pm" + (full ? " full" : "")}>
     <div className="pm-top">
@@ -680,10 +684,11 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
       <div className="pm-stats">
         <div><small>Retailer rating</small><b>{p.published_rating != null ? stars(p.published_rating) : "—"}</b><span>{p.published_rating != null ? (() => { const rated = (p.listings || []).filter((l) => l.review_count); const amz = rated.find((l) => /amazon\./.test(l.url || "")); return `Star ratings only, ${Number(p.published_count || 0).toLocaleString()} across ${rated.length || "the"} listing page${rated.length === 1 ? "" : "s"}${amz && rated.length > 1 ? ` (Amazon ${Number(amz.review_count).toLocaleString()})` : ""}. No review text is read for this.`; })() : "Research the web to find it"}</span></div>
         <div><small>Stored in Helm</small><b>{(st?.n || 0).toLocaleString()}</b><span>{tickets.toLocaleString()} support ticket{tickets === 1 ? "" : "s"} · {other.toLocaleString()} review{other === 1 ? "" : "s"} and web quotes{rated ? ` (${rated} with stars, avg ${stars(st.avg_rating)})` : ""}</span></div>
-        <div><small>Read-out</small><b>{ins ? ago(p.analyzed_at) : "—"}</b><span>{ins ? `Based on ${ins.based_on || 0} of the ${ins.stored || 0} entries in Helm${ins.amazon || p.amazon_insights ? ` and Amazon's topics (${approx(azReviews(p.amazon_insights))} Amazon reviews)` : ""}. Shares are estimates.` : "Not read yet"}</span></div>
+        <div><small>Read-out</small><b>{ins ? ago(p.analyzed_at) : "—"}</b><span>{ins ? `Based on ${ins.based_on || 0} of the ${ins.stored || 0} entries in Helm${ins.amazon || p.amazon_insights ? ` and Amazon's topics (${approx(azReviews(p.amazon_insights))} Amazon reviews)` : ""}${(ins.surveys || []).length ? `, plus ${ins.surveys.map((x) => `the "${x.title}" survey (${x.completed} responses)`).join(" and ")}` : (p.surveys || []).length ? ". A survey was added since: read again to include it" : ""}. Shares are estimates.` : "Not read yet"}</span></div>
       </div>
       <AmazonTopics p={p} busy={busy} run={run} onChanged={onChanged} onDetails={() => setTab("settings")} />
-      {!ins ? <div className="pm-empty">{st?.n || p.amazon_insights ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <>
+      <SurveyPanel p={p} busy={busy} run={run} onChanged={onChanged} />
+      {!ins ? <div className="pm-empty">{st?.n || p.amazon_insights || (p.surveys || []).length ? "Reviews are in. Read them to get themes, scores, unmet needs and product ideas." : `No reviews yet. ${p.is_ours ? "Sync Bazaarvoice or upload an export in Details, or research the web." : "Research the web to collect ratings and excerpts from retailers, Reddit and review sites, or upload an export."}`}</div> : <>
         <p className="pm-summary">{ins.summary}</p>
         <div className="pm-two">
           <section className="pm-card"><h4>Complaints</h4>{(ins.complaints || []).map((c, i) => <Theme key={i} c={c} col="var(--coral)" />)}</section>
