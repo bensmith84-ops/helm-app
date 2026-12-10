@@ -9,10 +9,12 @@ const people = [
   { id: 'new', name: 'Head of Data', title: 'Head of Data', department: 'Tech', manager_id: 'ceo', status: 'new', is_existing: false, currency: 'USD', salary: 180000 },
 ];
 
-test('zbb share: current view is today\'s org, nothing marked, no pay', () => {
+test('zbb share: current view is today\'s org, removed people crossed out, no pay', () => {
   const o = buildOrg(people, { view: 'current' });
   assert.deepEqual(o.map((p) => p.id).sort(), ['ceo', 'mgr', 'vp']);
-  assert.ok(o.every((p) => !('pay' in p) && !('change' in p) && !('note' in p) && !('responsibilities' in p)));
+  assert.ok(o.every((p) => !('pay' in p) && !('note' in p) && !('responsibilities' in p)));
+  assert.equal(o.find((p) => p.id === 'vp').change, 'removed');
+  assert.ok(o.filter((p) => p.id !== 'vp').every((p) => !('change' in p)));
   assert.equal(o.find((p) => p.id === 'mgr').manager_id, 'vp');
 });
 

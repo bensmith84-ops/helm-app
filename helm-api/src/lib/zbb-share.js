@@ -2,8 +2,9 @@
 //
 // buildOrg(people, link, fx) turns a plan's zbb_people rows into what a link
 // holder may see, following the link's choices:
-//   view 'current'      today's org: existing staff only (new roles left out),
-//                       nobody marked; pay is current pay
+//   view 'current'      today's org: existing staff only (new roles left out);
+//                       people the plan removes stay in, crossed out, as in
+//                       Helm's own chart; pay is current pay
 //   view 'plan'         the planned org: removed people left out, new roles in
 //                       (marked as open roles); pay is plan-year pay
 //   view 'plan_changes' the planned org with removed people and new roles marked
@@ -40,7 +41,8 @@ function buildOrg(people, link, fx) {
     .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || String(a.name).localeCompare(String(b.name)))
     .map((p) => {
       const out = { id: p.id, name: p.name, title: p.title || null, department: p.department || null, manager_id: parentOf(p) };
-      if (view === 'plan_changes' && (p.status === 'remove' || p.status === 'new')) out.change = p.status === 'remove' ? 'removed' : 'new';
+      if (p.status === 'remove' && view !== 'plan') out.change = 'removed';
+      if (view === 'plan_changes' && p.status === 'new') out.change = 'new';
       if (view === 'plan' && p.status === 'new') out.change = 'new';
       if (link.show_pay) {
         const cur = p.currency || 'USD';

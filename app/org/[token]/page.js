@@ -167,6 +167,7 @@ export default function SharedOrgChart() {
             <span>{VIEW_LABEL[org.view] || "Org chart"}{org.view !== "current" && org.year ? ` · FY ${org.year}` : ""}</span>
             <span>{people.length} {people.length === 1 ? "person" : "people"}</span>
             {org.view === "plan_changes" && (changes.new || changes.removed) ? <span>{changes.new} new · {changes.removed} removed</span> : null}
+            {org.view === "current" && changes.removed ? <span>{changes.removed} marked removed in the plan</span> : null}
             {org.allow_notes && <span>{(data.notes || []).length} {(data.notes || []).length === 1 ? "note" : "notes"}</span>}
           </div>
         </div>
