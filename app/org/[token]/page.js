@@ -30,7 +30,7 @@ const ago = (d) => {
 const initials = (n) => String(n || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 const PALETTE = ["#3b6fd8", "#0f8a6c", "#b5651d", "#8a4fbf", "#c23b5a", "#2b8ca8", "#6b7a1f", "#a14d8f", "#4a5fb3", "#b0462f"];
 const deptColor = (d, depts) => (d ? PALETTE[Math.max(0, depts.indexOf(d)) % PALETTE.length] : "#8a8f98");
-const VIEW_LABEL = { current: "Current org", plan: "Planned org", plan_changes: "Planned org, changes marked" };
+const VIEW_LABEL = { current: "Org chart, changes marked", plan: "Planned org", plan_changes: "Planned org, changes marked" };
 
 export default function SharedOrgChart() {
   const { token } = useParams() || {};
@@ -166,8 +166,7 @@ export default function SharedOrgChart() {
           <div className="oc-meta">
             <span>{VIEW_LABEL[org.view] || "Org chart"}{org.view !== "current" && org.year ? ` · FY ${org.year}` : ""}</span>
             <span>{people.length} {people.length === 1 ? "person" : "people"}</span>
-            {org.view === "plan_changes" && (changes.new || changes.removed) ? <span>{changes.new} new · {changes.removed} removed</span> : null}
-            {org.view === "current" && changes.removed ? <span>{changes.removed} marked removed in the plan</span> : null}
+            {org.view !== "plan" && (changes.new || changes.removed) ? <span>{changes.new} new · {changes.removed} removed</span> : null}
             {org.allow_notes && <span>{(data.notes || []).length} {(data.notes || []).length === 1 ? "note" : "notes"}</span>}
           </div>
         </div>
