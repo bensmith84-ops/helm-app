@@ -9,6 +9,11 @@ import { useParams } from "next/navigation";
 
 const API = process.env.NEXT_PUBLIC_HELM_API_URL || "https://helm-api-qp7o2dcl5a-uc.a.run.app";
 const NAME_KEY = "helm.orgshare.name";
+// Edit keys for notes posted from this browser: { [noteId]: key }.
+const KEYS_KEY = "helm.orgshare.keys";
+const readKeys = () => { try { return JSON.parse(localStorage.getItem(KEYS_KEY) || "{}") || {}; } catch { return {}; } };
+const saveKey = (id, key) => { try { const k = readKeys(); if (key) k[id] = key; else delete k[id]; localStorage.setItem(KEYS_KEY, JSON.stringify(k)); } catch {} };
+const short = (n) => { const v = Math.abs(Number(n) || 0); return `$${v >= 1e6 ? (v / 1e6).toFixed(2) + "M" : v >= 1e3 ? Math.round(v / 1e3) + "K" : Math.round(v)}`; };
 
 async function call(body) {
   try {
@@ -231,8 +236,17 @@ function Card({ p, depts, size, direct, notes, showPay, active, onPath, isOpen, 
             {p.department && <span className="oc-dept" style={{ "--dc": c }}>{p.department}</span>}
             {p.change === "new" && <span className="oc-chg new">New role</span>}
             {p.change === "removed" && <span className="oc-chg removed">Removed</span>}
-            {showPay && p.pay && <span className="oc-pay">{money(p.pay.salary + (p.pay.bonus || 0), p.pay.currency)}</span>}
+
           </span>
+          {showPay && p.pay && (
+            <span className="oc-paydiff" title={`Now ${p.pay.current == null ? "—" : money(p.pay.current, p.pay.currency)} · FY plan ${money(p.pay.salary, p.pay.currency)}${p.pay.bonus ? ` + ${money(p.pay.bonus, p.pay.currency)} bonus` : ""}, ${p.pay.months} months (USD shown)`}>
+              <span className="old">{p.pay.current_usd == null ? "new" : short(p.pay.current_usd)}</span>
+              <span className="arr">→</span>
+              <b>{short(p.pay.plan_usd)}</b>
+              {p.pay.change_pct != null && Math.abs(p.pay.change_pct) >= 0.05 && <span className={p.pay.change_pct > 0 ? "up" : "down"}>{p.pay.change_pct > 0 ? "+" : ""}{p.pay.change_pct.toFixed(1)}%</span>}
+            </span>
+          )}
+          {((p.responsibilities || []).length > 0 || (p.kpis || []).length > 0) && <span className="oc-rolecount">{(p.responsibilities || []).length} responsibilities · {(p.kpis || []).length} KPIs</span>}
         </span>
         {allowNotes && notes > 0 && <span className="oc-notes" title={`${notes} note${notes === 1 ? "" : "s"}`}>{notes}</span>}
       </button>
@@ -251,6 +265,8 @@ function Panel({ sel, org, byId, kids, notes, token, onClose, onDrill, onSelect,
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [keys, setKeys] = useState(readKeys);
+  const [editing, setEditing] = useState(null);   // { id, body }
   const mgr = !general && sel.manager_id ? byId.get(sel.manager_id) : null;
   const reports = !general ? (kids.get(sel.id) || []) : [];
   const post = async () => {
@@ -262,7 +278,21 @@ function Panel({ sel, org, byId, kids, notes, token, onClose, onDrill, onSelect,
     const r = await call({ action: "note", token, person_id: general ? null : sel.id, author, body });
     setBusy(false);
     if (r.error) { setErr(r.error); return; }
+    if (r.note && r.key) { saveKey(r.note.id, r.key); setKeys(readKeys()); }
     setBody(""); onPosted();
+  };
+  const saveEdit = async () => {
+    setErr("");
+    const r = await call({ action: "note_edit", token, id: editing.id, key: keys[editing.id], body: editing.body });
+    if (r.error) { setErr(r.error); return; }
+    setEditing(null); onPosted();
+  };
+  const remove = async (n) => {
+    setErr("");
+    if (editing?.id !== `del:${n.id}`) { setEditing({ id: `del:${n.id}` }); return; }   // ask once, in the page
+    const r = await call({ action: "note_delete", token, id: n.id, key: keys[n.id] });
+    if (r.error) { setErr(r.error); return; }
+    saveKey(n.id, null); setKeys(readKeys()); setEditing(null); onPosted();
   };
   return (
     <aside className="oc-panel" aria-label={general ? "Notes on the whole chart" : `${sel.name} details`}>
@@ -279,15 +309,16 @@ function Panel({ sel, org, byId, kids, notes, token, onClose, onDrill, onSelect,
           <div><span>Reports to</span>{mgr ? <button className="oc-link" onClick={() => onSelect(mgr.id)}>{mgr.name}</button> : <b>—</b>}</div>
           <div><span>Team</span><b>{reports.length} direct{(teamSize.get(sel.id) || 0) > reports.length ? `, ${teamSize.get(sel.id)} in total` : ""}</b>
             {reports.length > 0 && <button className="oc-link" onClick={() => onDrill(sel)}>View team ↓</button>}</div>
-          {org.show_pay && sel.pay && (
-            <div><span>{org.view === "current" ? "Current pay" : "Plan pay"}</span>
-              <b>{money(sel.pay.salary, sel.pay.currency)}{sel.pay.bonus ? ` + ${money(sel.pay.bonus, sel.pay.currency)} bonus` : ""}{sel.pay.currency !== "USD" ? ` (≈ ${money(sel.pay.usd)})` : ""}</b></div>
-          )}
+          {org.show_pay && sel.pay && (<>
+            <div><span>Current salary</span><b>{sel.pay.current == null ? "New role" : `${money(sel.pay.current, sel.pay.currency)}${sel.pay.currency !== "USD" ? ` (≈ ${money(sel.pay.current_usd)})` : ""}`}</b></div>
+            <div><span>FY plan</span><b>{money(sel.pay.salary, sel.pay.currency)} salary{sel.pay.bonus ? ` + ${money(sel.pay.bonus, sel.pay.currency)} bonus` : ""}{sel.pay.change_pct != null && Math.abs(sel.pay.change_pct) >= 0.05 ? ` (${sel.pay.change_pct > 0 ? "+" : ""}${sel.pay.change_pct.toFixed(1)}%)` : ""}</b></div>
+            <div><span>Plan cost</span><b>{money(sel.pay.plan_usd)} for {sel.pay.months} month{sel.pay.months === 1 ? "" : "s"} paid</b></div>
+          </>)}
         </div>
       )}
       {!general && org.show_roles && ((sel.responsibilities || []).length > 0 || (sel.kpis || []).length > 0) && (
         <div className="oc-roles">
-          {(sel.responsibilities || []).length > 0 && (<><h3>Responsibilities</h3><ul>{sel.responsibilities.map((r, i) => <li key={i}>{r}</li>)}</ul></>)}
+          {(sel.responsibilities || []).length > 0 && (<><h3>Responsibilities &amp; accountabilities</h3><ul>{sel.responsibilities.map((r, i) => <li key={i}>{r}</li>)}</ul></>)}
           {(sel.kpis || []).length > 0 && (<><h3>KPIs</h3><ul>{sel.kpis.map((k, i) => <li key={i}>{k.name}{k.target ? <em> · {k.target}</em> : null}</li>)}</ul></>)}
         </div>
       )}
@@ -297,8 +328,21 @@ function Panel({ sel, org, byId, kids, notes, token, onClose, onDrill, onSelect,
           {notes.length === 0 && <div className="oc-none">No notes yet.</div>}
           {notes.map((n) => (
             <div key={n.id} className={"oc-note" + (n.resolved ? " resolved" : "")}>
-              <div className="oc-note-h"><b>{n.author}</b><span>{ago(n.created_at)}{n.resolved ? " · resolved" : ""}</span></div>
-              <div className="oc-note-b">{n.body}</div>
+              <div className="oc-note-h"><b>{n.author}</b><span>{ago(n.created_at)}{n.edited_at ? " · edited" : ""}{n.resolved ? " · resolved" : ""}</span></div>
+              {editing?.id === n.id ? (
+                <div className="oc-edit">
+                  <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} rows={3} maxLength={2000} aria-label="Edit note" />
+                  <div className="oc-note-acts"><button className="oc-btn sm primary" onClick={saveEdit}>Save</button><button className="oc-btn sm" onClick={() => setEditing(null)}>Cancel</button></div>
+                </div>
+              ) : <div className="oc-note-b">{n.body}</div>}
+              {keys[n.id] && editing?.id !== n.id && (
+                <div className="oc-note-acts">
+                  <button className="oc-link" onClick={() => setEditing({ id: n.id, body: n.body })}>Edit</button>
+                  {editing?.id === `del:${n.id}`
+                    ? <><span className="oc-confirm">Delete this note?</span><button className="oc-link danger" onClick={() => remove(n)}>Delete</button><button className="oc-link" onClick={() => setEditing(null)}>Keep</button></>
+                    : <button className="oc-link danger" onClick={() => remove(n)}>Delete</button>}
+                </div>
+              )}
             </div>
           ))}
           <div className="oc-form">
@@ -358,7 +402,7 @@ const CSS = `
 .oc-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;min-width:0;position:relative}
 .oc-card.big{width:min(420px,100%)}
 .oc-card.active{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 25%,transparent)}
-.oc-card.ch-removed{opacity:.72}.oc-card.ch-removed .oc-who b{text-decoration:line-through}
+.oc-card.ch-removed{opacity:.72}.oc-card.ch-removed .oc-who>b{text-decoration:line-through}
 .oc-card.ch-new{border-style:dashed;border-color:var(--new)}
 .oc-card-main{display:flex;gap:10px;align-items:flex-start;text-align:left;border:0;background:none;padding:12px;border-radius:12px;width:100%}
 .oc-avatar{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12.5px;font-weight:700}
@@ -389,6 +433,13 @@ const CSS = `
 .oc-none{color:var(--text3);font-size:13px}
 .oc-note{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
 .oc-note.resolved{opacity:.6}
+.oc-note-acts{display:flex;gap:10px;align-items:center;margin-top:6px;font-size:12px}
+.oc-link.danger{color:var(--removed)}.oc-confirm{color:var(--text2)}
+.oc-edit textarea{width:100%;margin-top:6px;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);resize:vertical}
+.oc-paydiff{display:inline-flex;align-items:baseline;gap:4px;font-size:11.5px;font-variant-numeric:tabular-nums}
+.oc-paydiff .old,.oc-paydiff .arr{color:var(--text3)}.oc-paydiff b{color:var(--text)}
+.oc-paydiff .up{color:var(--removed);font-size:10.5px}.oc-paydiff .down{color:var(--new);font-size:10.5px}
+.oc-rolecount{font-size:10.5px;color:var(--text3)}
 .oc-note-h{display:flex;justify-content:space-between;gap:8px;font-size:12.5px}.oc-note-h span{color:var(--text3);white-space:nowrap}
 .oc-note-b{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;line-height:1.45}
 .oc-form{display:grid;gap:8px;margin-top:10px}

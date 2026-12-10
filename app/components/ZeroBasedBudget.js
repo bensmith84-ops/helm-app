@@ -658,16 +658,16 @@ function People({ planId, planName, people, ctx, settings, year, savePerson, del
 
 // ── Share: live org chart links (/org/<token>) and the notes people leave ───
 const SHARE_VIEWS = [
-  ["current", "Org chart, current pay", "Everyone as in Helm's chart: new roles marked New, removed people struck through. Pay is today's pay (plan pay for new roles)."],
+  ["current", "Org chart, changes marked", "Everyone as in Helm's chart: new roles marked New, removed people struck through. Pay shows current → FY plan."],
   ["plan", "Planned org", "The org after the plan: removed people hidden, new roles shown as open roles."],
-  ["plan_changes", "Org chart, plan pay", "Everyone as in Helm's chart: new roles marked New, removed people struck through. Pay is the FY plan pay."],
+  ["plan_changes", "Org chart, changes marked (with FY year)", "The same chart, titled with the plan year."],
 ];
 function ShareOrg({ planId, planName, onClose, setToast }) {
   const [links, setLinks] = useState(null);
   const [notes, setNotes] = useState([]);
   const [tab, setTab] = useState("links");
   const [showResolved, setShowResolved] = useState(false);
-  const [draft, setDraft] = useState({ label: `${planName || "Org chart"}`, view: "current", show_pay: false, show_roles: false, allow_notes: true });
+  const [draft, setDraft] = useState({ label: `${planName || "Org chart"}`, view: "current", show_pay: false, show_roles: true, allow_notes: true });
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try {
