@@ -546,6 +546,39 @@ module.exports = function (app, { pool }) {
         return res.json({ people, imported: rows.length, missing_fx: missingFx });
       }
 
+      // Responsibilities and KPIs from a spreadsheet, matched to people in this version by name.
+      // By default only people with none yet are filled, so nothing already entered is overwritten.
+      if (action === 'import_roles') {
+        const plan = await planById(b.plan_id);
+        if (!plan) return res.status(404).json({ error: 'plan not found' });
+        const overwrite = b.overwrite === true;
+        const rows = (Array.isArray(b.rows) ? b.rows : []).slice(0, 2000)
+          .map((r) => ({ name: str(r.name, 120), responsibilities: cleanResp(r.responsibilities), kpis: cleanKpis(r.kpis) }))
+          .filter((r) => r.name && (r.responsibilities.length || r.kpis.length));
+        if (!rows.length) return res.status(400).json({ error: 'No rows with a name and responsibilities or KPIs were found.' });
+        const { rows: cur } = await pool.query(`SELECT id, name, responsibilities, kpis FROM zbb_people WHERE plan_id = $1`, [plan.id]);
+        const key = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const byName = new Map(); for (const p of cur) if (!byName.has(key(p.name))) byName.set(key(p.name), p);
+        const notFound = []; const changed = []; let kept = 0;
+        for (const r of rows) {
+          const p = byName.get(key(r.name));
+          if (!p) { notFound.push(r.name); continue; }
+          const hasR = Array.isArray(p.responsibilities) && p.responsibilities.length;
+          const hasK = Array.isArray(p.kpis) && p.kpis.length;
+          const setR = r.responsibilities.length && (overwrite || !hasR);
+          const setK = r.kpis.length && (overwrite || !hasK);
+          if ((r.responsibilities.length && !setR) || (r.kpis.length && !setK)) kept++;
+          if (!setR && !setK) continue;
+          const { rows: [u] } = await pool.query(
+            `UPDATE zbb_people SET responsibilities = CASE WHEN $3 THEN $4::jsonb ELSE responsibilities END,
+                                   kpis = CASE WHEN $5 THEN $6::jsonb ELSE kpis END, updated_at = now()
+              WHERE id = $1 AND plan_id = $2 RETURNING *`,
+            [p.id, plan.id, !!setR, JSON.stringify(r.responsibilities), !!setK, JSON.stringify(r.kpis)]);
+          if (u) changed.push(u);
+        }
+        return res.json({ people: changed, updated: changed.length, kept, not_found: notFound });
+      }
+
       if (action === 'bulk_people') {
         const plan = await planById(b.plan_id);
         if (!plan) return res.status(404).json({ error: 'plan not found' });
