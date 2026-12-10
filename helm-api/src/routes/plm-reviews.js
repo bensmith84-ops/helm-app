@@ -9,8 +9,11 @@
 //   support_sync {}                        -> a short Gorgias sync now (the full one runs every 30 minutes)
 //   amazon_pull   { product_id }           -> Amazon's review topics for the card's ASIN (needs Helm's SP-API credentials)
 //   amazon_import { product_id, data }     -> the same topics from a Helium 10 / Customer Feedback file
+//   survey_import { product_id, data }     -> a customer survey summary (built in the browser from the export)
+//   survey_remove { product_id, survey_id }
 const crypto = require('crypto');
 const amazon = require('../lib/amazon-insights');
+const survey = require('../lib/survey-insights');
 const { runAdvisor, resolveUserDb, makeClient, verifiedLink } = require('../lib/advisor/engine');
 const { syncGorgias } = require('../lib/gorgias-sync');
 
@@ -164,8 +167,8 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       who = await resolveUserDb(req, { pool, verifyFirebase: verifyFb, fetchImpl });
       if (who.error) return res.status(who.error[0]).json({ success: false, error: who.error[1] });
       const body = req.body || {}; const action = body.action;
-      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync', 'support_sync', 'amazon_pull', 'amazon_import'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
-      const noAi = ['bv_sync', 'support_sync', 'amazon_pull', 'amazon_import'];
+      if (!['suggest', 'research', 'analyze', 'opps', 'bv_sync', 'support_sync', 'amazon_pull', 'amazon_import', 'survey_import', 'survey_remove'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
+      const noAi = ['bv_sync', 'support_sync', 'amazon_pull', 'amazon_import', 'survey_import', 'survey_remove'];
       if (!noAi.includes(action) && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
       const db = who.db;
       if (action === 'support_sync') {
@@ -175,7 +178,7 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         return res.json({ success: !out.error, error: out.error || undefined, result: out });
       }
       let product = null;
-      if (['research', 'analyze', 'bv_sync', 'amazon_pull', 'amazon_import'].includes(action)) {
+      if (['research', 'analyze', 'bv_sync', 'amazon_pull', 'amazon_import', 'survey_import', 'survey_remove'].includes(action)) {
         if (!body.product_id) return res.status(400).json({ success: false, error: 'product_id required' });
         product = (await db.get(`/plm_review_products?id=eq.${encodeURIComponent(body.product_id)}&select=*`))?.[0];
         if (!product) return res.status(404).json({ success: false, error: 'Product card not found' });
@@ -211,6 +214,18 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         return res.json({ success: true, asin: ai.asin, positive: ai.positive.length, negative: ai.negative.length, from: ai.from, to: ai.to });
       }
 
+      // Customer surveys: no AI, saved on the card (a re-import of the same survey replaces it).
+      if (action === 'survey_import' || action === 'survey_remove') {
+        const list = Array.isArray(product.surveys) ? product.surveys : [];
+        let next;
+        if (action === 'survey_import') {
+          const s = survey.normalize(body.data, { product_name: `${product.brand ? product.brand + ' ' : ''}${product.name}` });
+          next = [...list.filter((x) => x.id !== s.id), { ...s, imported_at: new Date().toISOString(), imported_by: who.userId }];
+        } else next = list.filter((x) => x.id !== String(body.survey_id || ''));
+        await db.update('plm_review_products', `id=eq.${product.id}`, { surveys: next.slice(-20), updated_at: new Date().toISOString() });
+        return res.json({ success: true, surveys: next.length });
+      }
+
       const client = makeClient(anthropicFactory);
       const titles = { suggest: 'Suggest products to track', research: 'Research reviews', analyze: 'Analyse reviews', opps: 'Find opportunities' };
       const row = await db.insert('plm_agent_runs', { org_id: who.orgId, program_id: product?.program_id || null, kind: `review_${action}`, title: `${titles[action]}${product ? ': ' + product.name : ` · ${CATEGORY[category] || category}`}`, status: 'running', input: { product_id: product?.id || null, category }, created_by: who.userId });
@@ -244,18 +259,19 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         const isExcluded = excludeMatcher(product.exclude_terms);
         const rows = ((await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta,url&order=reviewed_at.desc.nullslast&limit=2000`)) || []).filter((x) => !isExcluded(x.url, x.title, x.body));
         const amz = amazon.promptBlock(product.amazon_insights);
-        if (!rows?.length && !amz) throw new Error('No reviews stored for this product yet. Research it, add its Amazon ASIN, upload a CSV or wait for support tickets to sync first.');
+        const srv = survey.promptBlock(product.surveys);
+        if (!rows?.length && !amz && !srv) throw new Error('No reviews stored for this product yet. Research it, add its Amazon ASIN, upload a CSV or a survey, or wait for support tickets to sync first.');
         const lines = sampleReviews(rows || []);
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${amz ? `\n${amz}\nAmazon's topics cover every Amazon review, so weigh them heavily for shares and scores; use the individual entries below for detail and quotes.\n\n` : ''}${(rows || []).length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${amz ? `\n${amz}\nAmazon's topics cover every Amazon review, so weigh them heavily for shares and scores; use the individual entries below for detail and quotes.\n\n` : ''}${srv ? `${srv}\nThe survey measures each aspect directly from customers who were asked; use it to anchor attribute scores (a top-2 box near 90% is strong, under 70% is a weakness) and treat its problem rates as how often issues happen across customers, not just among complainers. Name the survey when you use it.\n\n` : ''}${(rows || []).length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The read-out did not finish. Try again.');
-        result = { ...run.result, based_on: lines.length, stored: (rows || []).length, amazon: amz ? { asin: product.amazon_insights.asin, from: product.amazon_insights.from, to: product.amazon_insights.to } : undefined };
+        result = { ...run.result, based_on: lines.length, stored: (rows || []).length, amazon: amz ? { asin: product.amazon_insights.asin, from: product.amazon_insights.from, to: product.amazon_insights.to } : undefined, surveys: srv ? product.surveys.map((x) => ({ id: x.id, title: x.title, completed: x.completed })) : undefined };
         await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
       } else {
-        const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,amazon_insights,published_rating,published_count,price_note&order=is_ours.desc`);
+        const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,amazon_insights,surveys,published_rating,published_count,price_note&order=is_ours.desc`);
         const ready = (prods || []).filter((p) => p.insights);
         if (ready.length < 2) throw new Error('Analyse at least two products in this category first (ideally ours and a few competitors).');
-        const block = ready.map((p) => `## ${p.is_ours ? 'OURS ' : ''}${p.brand ? p.brand + ' ' : ''}${p.name} [id ${p.id}]${p.published_rating ? ` · ${p.published_rating}★ (${p.published_count} reviews)` : ''}${p.price_note ? ` · ${p.price_note}` : ''}\n${JSON.stringify({ summary: p.insights.summary, attributes: p.insights.attributes, complaints: (p.insights.complaints || []).slice(0, 6), praise: (p.insights.praise || []).slice(0, 5), unmet_needs: p.insights.unmet_needs, product_ideas: p.insights.product_ideas, ...(p.amazon_insights ? { amazon_topics: amazonSummary(p.amazon_insights) } : {}) })}`).join('\n\n');
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_opps', question: `Category: ${CATEGORY[category] || category}. ${ready.length} products with read-outs.${ready.some((p) => p.amazon_insights) ? ' Where a product has amazon_topics, those are Amazon\'s own analysis of hundreds to thousands of its Amazon reviews (share = % of complaining or praising reviews raising the topic; impact = effect on the star rating). Compare them across brands: where every brand is weak is an opening, and where a competitor is praised for something we are criticised for is a fix to make.' : ''}\n\n${block.slice(0, 90000)}`, resultSchema: SCHEMAS.opps, maxSearch: 0, maxFetch: 0 });
+        const block = ready.map((p) => `## ${p.is_ours ? 'OURS ' : ''}${p.brand ? p.brand + ' ' : ''}${p.name} [id ${p.id}]${p.published_rating ? ` · ${p.published_rating}★ (${p.published_count} reviews)` : ''}${p.price_note ? ` · ${p.price_note}` : ''}\n${JSON.stringify({ summary: p.insights.summary, attributes: p.insights.attributes, complaints: (p.insights.complaints || []).slice(0, 6), praise: (p.insights.praise || []).slice(0, 5), unmet_needs: p.insights.unmet_needs, product_ideas: p.insights.product_ideas, ...(p.amazon_insights ? { amazon_topics: amazonSummary(p.amazon_insights) } : {}), ...(p.surveys?.length ? { customer_surveys: survey.summary(p.surveys) } : {}) })}`).join('\n\n');
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_opps', question: `Category: ${CATEGORY[category] || category}. ${ready.length} products with read-outs.${ready.some((p) => p.amazon_insights) ? ' Where a product has amazon_topics, those are Amazon\'s own analysis of hundreds to thousands of its Amazon reviews (share = % of complaining or praising reviews raising the topic; impact = effect on the star rating). Compare them across brands: where every brand is weak is an opening, and where a competitor is praised for something we are criticised for is a fix to make.' : ''}${ready.some((p) => p.surveys?.length) ? ' Where a product has customer_surveys, those are structured answers from customers we asked: satisfaction and repurchase (top-2 box %), NPS, satisfaction by aspect, how often each problem happened, and answers to concept questions (e.g. which new variants they would add to cart). Use them to size problems and test ideas, say the base size, and respect any screener (it limits who the answers represent).' : ''}\n\n${block.slice(0, 90000)}`, resultSchema: SCHEMAS.opps, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The opportunity scan did not finish. Try again.');
         result = { ...run.result, products: ready.map((p) => ({ id: p.id, name: p.name, brand: p.brand, is_ours: p.is_ours })) };
       }
