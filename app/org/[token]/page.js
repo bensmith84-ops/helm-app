@@ -246,7 +246,7 @@ function Card({ p, depts, size, direct, notes, showPay, active, onPath, isOpen, 
               {p.pay.change_pct != null && Math.abs(p.pay.change_pct) >= 0.05 && <span className={p.pay.change_pct > 0 ? "up" : "down"}>{p.pay.change_pct > 0 ? "+" : ""}{p.pay.change_pct.toFixed(1)}%</span>}
             </span>
           )}
-          {((p.responsibilities || []).length > 0 || (p.kpis || []).length > 0) && <span className="oc-rolecount">{(p.responsibilities || []).length} responsibilities · {(p.kpis || []).length} KPIs</span>}
+          {((p.responsibilities || []).length > 0 || (p.kpis || []).length > 0) && <span className="oc-rolecount">{[(p.responsibilities || []).length && `${p.responsibilities.length} responsibilit${p.responsibilities.length === 1 ? "y" : "ies"}`, (p.kpis || []).length && `${p.kpis.length} KPI${p.kpis.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}</span>}
         </span>
         {allowNotes && notes > 0 && <span className="oc-notes" title={`${notes} note${notes === 1 ? "" : "s"}`}>{notes}</span>}
       </button>
@@ -315,6 +315,9 @@ function Panel({ sel, org, byId, kids, notes, token, onClose, onDrill, onSelect,
             <div><span>Plan cost</span><b>{money(sel.pay.plan_usd)} for {sel.pay.months} month{sel.pay.months === 1 ? "" : "s"} paid</b></div>
           </>)}
         </div>
+      )}
+      {!general && org.show_roles && !(sel.responsibilities || []).length && !(sel.kpis || []).length && (
+        <div className="oc-roles"><h3>Responsibilities &amp; KPIs</h3><div className="oc-none">None added in Helm yet.</div></div>
       )}
       {!general && org.show_roles && ((sel.responsibilities || []).length > 0 || (sel.kpis || []).length > 0) && (
         <div className="oc-roles">
@@ -436,10 +439,11 @@ const CSS = `
 .oc-note-acts{display:flex;gap:10px;align-items:center;margin-top:6px;font-size:12px}
 .oc-link.danger{color:var(--removed)}.oc-confirm{color:var(--text2)}
 .oc-edit textarea{width:100%;margin-top:6px;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);resize:vertical}
-.oc-paydiff{display:inline-flex;align-items:baseline;gap:4px;font-size:11.5px;font-variant-numeric:tabular-nums}
+.oc-paydiff{display:flex;flex-wrap:nowrap;align-items:baseline;gap:4px;font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap;margin-top:2px}
+.oc-paydiff>*{flex:none}
 .oc-paydiff .old,.oc-paydiff .arr{color:var(--text3)}.oc-paydiff b{color:var(--text)}
 .oc-paydiff .up{color:var(--removed);font-size:10.5px}.oc-paydiff .down{color:var(--new);font-size:10.5px}
-.oc-rolecount{font-size:10.5px;color:var(--text3)}
+.oc-rolecount{display:block;font-size:10.5px;color:var(--text3)}
 .oc-note-h{display:flex;justify-content:space-between;gap:8px;font-size:12.5px}.oc-note-h span{color:var(--text3);white-space:nowrap}
 .oc-note-b{font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;line-height:1.45}
 .oc-form{display:grid;gap:8px;margin-top:10px}
