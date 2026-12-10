@@ -26,8 +26,15 @@
 //   delete_line     { id }
 //   search          { plan_id, q }           -> vendors with baseline spend + QuickBooks vendors, for "add software"
 //   price_lookup    { name }                 -> public list pricing for a tool via web search (Claude)
+//   share_list      { plan_id }              -> the version's org chart share links, with note counts
+//   share_create    { plan_id, label, view, show_pay, show_roles, allow_notes } -> a new link (/org/<token>)
+//   share_update    { id, label?, view?, show_pay?, show_roles?, allow_notes? }
+//   share_revoke    { id }                   -> the link stops working (notes are kept)
+//   share_notes     { plan_id }              -> notes left on the version's links, newest first
+//   note_resolve    { id, resolved }; note_delete { id }
 const Anthropic = require('@anthropic-ai/sdk');
 const { qboFetch, getQboBase, getActiveConnection, ensureToken } = require('../lib/qbo');
+const { newToken, VIEWS } = require('../lib/zbb-share');
 
 const ORG = 'a0000000-0000-0000-0000-000000000001';
 const ALLOWED = (process.env.ZBB_ALLOWED_EMAILS || 'ben.smith@earthbreeze.com')
@@ -718,6 +725,69 @@ module.exports = function (app, { pool }) {
         out.plans = Array.isArray(out.plans) ? out.plans.slice(0, 8) : [];
         out.sources = Array.isArray(out.sources) ? out.sources.filter((u) => /^https?:\/\//.test(u)).slice(0, 5) : [];
         return res.json(out);
+      }
+
+      // ── Share links for the org chart ─────────────────────────────────────
+      if (action === 'share_list') {
+        const plan = await planById(b.plan_id);
+        if (!plan) return res.status(404).json({ error: 'plan not found' });
+        const { rows } = await pool.query(
+          `SELECT l.id, l.token, l.label, l.view, l.show_pay, l.show_roles, l.allow_notes, l.created_at, l.revoked_at,
+                  l.last_viewed_at, l.views,
+                  (SELECT count(*)::int FROM zbb_share_notes n WHERE n.link_id = l.id AND n.deleted_at IS NULL) AS notes,
+                  (SELECT count(*)::int FROM zbb_share_notes n WHERE n.link_id = l.id AND n.deleted_at IS NULL AND n.resolved_at IS NULL) AS open_notes
+             FROM zbb_share_links l WHERE l.plan_id = $1 ORDER BY l.revoked_at IS NOT NULL, l.created_at DESC`, [plan.id]);
+        return res.json({ links: rows });
+      }
+      if (action === 'share_create' || action === 'share_update') {
+        const fields = {};
+        if (b.label !== undefined) fields.label = str(b.label, 120);
+        if (b.view !== undefined) { if (!VIEWS.includes(b.view)) return res.status(400).json({ error: 'bad view' }); fields.view = b.view; }
+        for (const k of ['show_pay', 'show_roles', 'allow_notes']) if (b[k] !== undefined) fields[k] = !!b[k];
+        if (action === 'share_create') {
+          const plan = await planById(b.plan_id);
+          if (!plan) return res.status(404).json({ error: 'plan not found' });
+          const { rows: [link] } = await pool.query(
+            `INSERT INTO zbb_share_links (plan_id, token, label, view, show_pay, show_roles, allow_notes, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+            [plan.id, newToken(), fields.label || null, fields.view || 'current', !!fields.show_pay, !!fields.show_roles, fields.allow_notes !== false, uid]);
+          return res.json({ link });
+        }
+        if (!UUID_RE.test(String(b.id || ''))) return res.status(400).json({ error: 'id required' });
+        const keys = Object.keys(fields);
+        if (!keys.length) return res.json({ ok: true });
+        const { rows: [link] } = await pool.query(
+          `UPDATE zbb_share_links l SET ${keys.map((k, i) => `${k} = $${i + 3}`).join(', ')}
+             FROM zbb_plans p WHERE l.id = $1 AND p.id = l.plan_id AND p.org_id = $2 RETURNING l.*`,
+          [b.id, ORG, ...keys.map((k) => fields[k])]);
+        if (!link) return res.status(404).json({ error: 'not found' });
+        return res.json({ link });
+      }
+      if (action === 'share_revoke') {
+        if (!UUID_RE.test(String(b.id || ''))) return res.status(400).json({ error: 'id required' });
+        await pool.query(
+          `UPDATE zbb_share_links l SET revoked_at = now() FROM zbb_plans p
+            WHERE l.id = $1 AND p.id = l.plan_id AND p.org_id = $2 AND l.revoked_at IS NULL`, [b.id, ORG]);
+        return res.json({ ok: true });
+      }
+      if (action === 'share_notes') {
+        const plan = await planById(b.plan_id);
+        if (!plan) return res.status(404).json({ error: 'plan not found' });
+        const { rows } = await pool.query(
+          `SELECT n.id, n.link_id, l.label AS link_label, n.person_id, z.name AS person_name, n.author, n.body,
+                  n.created_at, n.resolved_at
+             FROM zbb_share_notes n JOIN zbb_share_links l ON l.id = n.link_id
+             LEFT JOIN zbb_people z ON z.id = n.person_id
+            WHERE n.plan_id = $1 AND n.deleted_at IS NULL ORDER BY n.created_at DESC LIMIT 500`, [plan.id]);
+        return res.json({ notes: rows });
+      }
+      if (action === 'note_resolve' || action === 'note_delete') {
+        if (!UUID_RE.test(String(b.id || ''))) return res.status(400).json({ error: 'id required' });
+        const set = action === 'note_delete' ? 'deleted_at = now()' : (b.resolved === false ? 'resolved_at = NULL' : 'resolved_at = now()');
+        const { rowCount } = await pool.query(
+          `UPDATE zbb_share_notes n SET ${set} FROM zbb_plans p WHERE n.id = $1 AND p.id = n.plan_id AND p.org_id = $2`, [b.id, ORG]);
+        if (!rowCount) return res.status(404).json({ error: 'not found' });
+        return res.json({ ok: true });
       }
 
       return res.status(400).json({ error: 'unknown action' });

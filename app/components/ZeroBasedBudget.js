@@ -387,7 +387,7 @@ export default function ZeroBasedBudget({ isMobile }) {
       </div>
 
       {tab === "summary" && <Summary totals={totals} year={year} />}
-      {tab === "people" && <People people={data.people} ctx={ctx} settings={settings} year={year} savePerson={wrap(savePerson)} deletePerson={wrap(deletePerson)}
+      {tab === "people" && <People planId={plan.id} planName={plan.name} people={data.people} ctx={ctx} settings={settings} year={year} savePerson={wrap(savePerson)} deletePerson={wrap(deletePerson)}
         bulkPeople={wrap(bulkPeople)} importPeople={wrap(importPeople)} saveSettings={wrap(saveSettings)} isMobile={isMobile} totals={totals} setToast={setToast} />}
       {tab === "lines" && <Lines basis={settings.baseline_basis} lines={data.lines.filter((l) => l.category === COGS || !hidden.includes(l.category || ""))} planId={plan.id} categories={data.categories} saveLine={wrap(saveLine)} bulkLines={wrap(bulkLines)} deleteLine={wrap(deleteLine)} isMobile={isMobile} setToast={setToast} allLines={data.lines} />}
       {tab === "compare" && <CompareVersions year={year} versions={data.versions || []} currentId={plan.id} onOpen={(id) => { setTab("summary"); switchVersion(id); }} />}
@@ -459,7 +459,7 @@ function Summary({ totals, year }) {
 }
 
 // ── People: org chart + table ───────────────────────────────────────────────
-function People({ people, ctx, settings, year, savePerson, deletePerson, bulkPeople, importPeople, saveSettings, isMobile, totals, setToast }) {
+function People({ planId, planName, people, ctx, settings, year, savePerson, deletePerson, bulkPeople, importPeople, saveSettings, isMobile, totals, setToast }) {
   const [view, setView] = useState("chart");
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("");
@@ -469,6 +469,19 @@ function People({ people, ctx, settings, year, savePerson, deletePerson, bulkPeo
   const [scratch, setScratch] = useState(false); // confirming "start from scratch"
   const fileRef = useRef(null);
   const hideRemoved = !!settings.hide_removed;
+  const [sharing, setSharing] = useState(false);
+  const [noteCounts, setNoteCounts] = useState(() => new Map()); // open notes from share links, by person
+  const loadNoteCounts = useCallback(async () => {
+    if (!planId) return;
+    try {
+      const r = await call({ action: "share_notes", plan_id: planId });
+      const m = new Map();
+      for (const n of r.notes || []) if (!n.resolved_at) { const k = n.person_id || "general"; m.set(k, (m.get(k) || 0) + 1); }
+      setNoteCounts(m);
+    } catch { /* sharing not set up yet */ }
+  }, [planId]);
+  useEffect(() => { loadNoteCounts(); }, [loadNoteCounts]);
+  const openNotes = [...noteCounts.values()].reduce((a, b) => a + b, 0);
 
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   const shown = useMemo(() => (hideRemoved ? people.filter((p) => p.status !== "remove") : people), [people, hideRemoved]);
@@ -576,6 +589,7 @@ function People({ people, ctx, settings, year, savePerson, deletePerson, bulkPeo
         <button onClick={() => saveSettings({ hide_removed: !hideRemoved })} style={btn(!hideRemoved)} title="Show or hide people removed from the plan">{hideRemoved ? `Show removed (${removedCount})` : "Hide removed"}</button>
         <button onClick={() => setScratch(true)} style={btn(false)} title="Start the org from zero and add back only the roles you need">Start from scratch</button>
         <button onClick={() => fileRef.current?.click()} style={btn(false)}>Import HRIS file</button>
+        <button onClick={() => setSharing(true)} style={btn(true)} title="Share this org chart as a live web page people can drill through and leave notes on">Share{openNotes ? ` · ${openNotes} note${openNotes === 1 ? "" : "s"}` : ""}</button>
         <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: "none" }} onChange={(e) => onFile(e.target.files?.[0])} />
       </div>
 
@@ -628,10 +642,11 @@ function People({ people, ctx, settings, year, savePerson, deletePerson, bulkPeo
       )}
       {shown.length > 0 && view === "roles" && <RolesKpis people={shown.filter(match)} byId={byId} setEdit={setEdit} />}
       {shown.length > 0 && view !== "roles" && (view === "chart"
-        ? <BoxChart people={shown} kids={kids} subtree={subtree} byId={byId} ctx={ctx} match={match} filtering={!!(q || dept)} set={set} setEdit={setEdit} addRole={addRole} reassign={reassign} />
+        ? <BoxChart noteCounts={noteCounts} people={shown} kids={kids} subtree={subtree} byId={byId} ctx={ctx} match={match} filtering={!!(q || dept)} set={set} setEdit={setEdit} addRole={addRole} reassign={reassign} />
         : <PeopleTable people={shown.filter(match)} byId={byId} ctx={ctx} set={set} setEdit={setEdit} bulkPeople={bulkPeople} year={year} />)}
       {creator && <RoleCreator manager={creator.manager} mode={creator.mode} people={people} ctx={ctx} year={year} depts={depts} onClose={() => setCreator(null)}
         onCreate={async (roles) => { for (const r of roles) await savePerson(r); setCreator(null); setToast(roles.length > 1 ? `Added ${roles.length} to the org.` : "Added to the org."); }} />}
+      {sharing && <ShareOrg planId={planId} planName={planName} onClose={() => { setSharing(false); loadNoteCounts(); }} setToast={setToast} />}
       {edit && <PersonEditor person={people.find((p) => p.id === edit.id) || edit} people={people} subtree={subtree} ctx={ctx} year={year}
         onClose={() => setEdit(null)} onSave={async (patch) => { await set(people.find((p) => p.id === edit.id) || edit, patch); }}
         onSaveOthers={async (list, patch) => { for (const x of list) await set(x, patch); setToast(`Applied to ${list.length} more.`); }}
@@ -640,9 +655,136 @@ function People({ people, ctx, settings, year, savePerson, deletePerson, bulkPeo
   );
 }
 
+
+// ── Share: live org chart links (/org/<token>) and the notes people leave ───
+const SHARE_VIEWS = [
+  ["current", "Current org", "Today's people only. No new roles, nothing marked as removed."],
+  ["plan", "Planned org", "The org after the plan: removed people hidden, new roles shown as open roles."],
+  ["plan_changes", "Planned org, changes marked", "Everyone, with removed people struck through and new roles marked."],
+];
+function ShareOrg({ planId, planName, onClose, setToast }) {
+  const [links, setLinks] = useState(null);
+  const [notes, setNotes] = useState([]);
+  const [tab, setTab] = useState("links");
+  const [showResolved, setShowResolved] = useState(false);
+  const [draft, setDraft] = useState({ label: `${planName || "Org chart"}`, view: "current", show_pay: false, show_roles: false, allow_notes: true });
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const [a, b] = await Promise.all([call({ action: "share_list", plan_id: planId }), call({ action: "share_notes", plan_id: planId })]);
+      setLinks(a.links || []); setNotes(b.notes || []);
+    } catch (e) { setToast(e.message); setLinks([]); }
+  }, [planId, setToast]);
+  useEffect(() => { load(); }, [load]);
+  const urlOf = (l) => `${typeof window !== "undefined" ? window.location.origin : ""}/org/${l.token}`;
+  const copy = async (l) => {
+    try { await navigator.clipboard.writeText(urlOf(l)); setToast("Link copied."); } catch { setToast(urlOf(l)); }
+  };
+  const create = async () => {
+    setBusy(true);
+    try { const r = await call({ action: "share_create", plan_id: planId, ...draft }); await load(); if (r.link) copy(r.link); }
+    catch (e) { setToast(e.message); }
+    setBusy(false);
+  };
+  const update = async (l, patch) => { try { await call({ action: "share_update", id: l.id, ...patch }); await load(); } catch (e) { setToast(e.message); } };
+  const revoke = async (l) => { try { await call({ action: "share_revoke", id: l.id }); await load(); setToast("Link turned off. Its notes are kept."); } catch (e) { setToast(e.message); } };
+  const noteAct = async (n, action, extra) => { try { await call({ action, id: n.id, ...extra }); await load(); } catch (e) { setToast(e.message); } };
+  const openN = notes.filter((n) => !n.resolved_at).length;
+  const shownNotes = notes.filter((n) => showResolved || !n.resolved_at);
+  const toggle = (on, label, onClick, warn) => (
+    <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, color: warn && on ? (T.amber || T.yellow) : T.text2, cursor: "pointer" }}>
+      <input type="checkbox" checked={!!on} onChange={onClick} />{label}
+    </label>
+  );
+  const active = (links || []).filter((l) => !l.revoked_at);
+  const off = (links || []).filter((l) => l.revoked_at);
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", zIndex: 1000, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "40px 16px", overflow: "auto" }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ ...card(), width: "min(760px, 100%)", padding: 18 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: T.text, flex: 1 }}>Share the org chart</div>
+          <button onClick={onClose} style={btn(false)}>Close</button>
+        </div>
+        <div style={{ fontSize: 12, color: T.text3, marginBottom: 12 }}>
+          Each link opens a live web page of <b style={{ color: T.text2 }}>{planName}</b> that anyone with the link can drill up and down and leave notes on, without signing in. Choose what each link shows; turn a link off at any time.
+        </div>
+        <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+          <button onClick={() => setTab("links")} style={btn(tab === "links")}>Links ({active.length})</button>
+          <button onClick={() => setTab("notes")} style={btn(tab === "notes")}>Notes{openN ? ` (${openN} open)` : ""}</button>
+        </div>
+
+        {tab === "links" && (<>
+          <div style={{ ...card(), padding: 12, marginBottom: 12, background: T.surface2 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: T.text, marginBottom: 8 }}>New link</div>
+            <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="Title people see, e.g. Ops leadership review"
+              style={{ width: "100%", padding: "6px 10px", fontSize: 12, borderRadius: 6, border: `1px solid ${T.border}`, background: T.surface, color: T.text, marginBottom: 8 }} />
+            <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
+              {SHARE_VIEWS.map(([v, l, d]) => (
+                <label key={v} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12, color: T.text, cursor: "pointer" }}>
+                  <input type="radio" name="share-view" checked={draft.view === v} onChange={() => setDraft({ ...draft, view: v })} style={{ marginTop: 2 }} />
+                  <span><b>{l}</b> <span style={{ color: T.text3 }}>{d}</span></span>
+                </label>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 10 }}>
+              {toggle(draft.show_pay, "Show pay (salary and bonus)", () => setDraft({ ...draft, show_pay: !draft.show_pay }), true)}
+              {toggle(draft.show_roles, "Show responsibilities & KPIs", () => setDraft({ ...draft, show_roles: !draft.show_roles }))}
+              {toggle(draft.allow_notes, "Allow notes", () => setDraft({ ...draft, allow_notes: !draft.allow_notes }))}
+            </div>
+            {draft.show_pay && <div style={{ fontSize: 11, color: T.amber || T.yellow, marginBottom: 8 }}>Anyone with this link will see salaries. Only send it to people who should.</div>}
+            <button onClick={create} disabled={busy} style={btn(true)}>{busy ? "Creating…" : "Create link and copy it"}</button>
+          </div>
+
+          {links === null && <div style={{ fontSize: 12, color: T.text3 }}>Loading…</div>}
+          {links && !links.length && <div style={{ fontSize: 12, color: T.text3 }}>No links yet.</div>}
+          {active.map((l) => (
+            <div key={l.id} style={{ ...card(), padding: 10, marginBottom: 8 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <b style={{ fontSize: 13, color: T.text, flex: "1 1 200px" }}>{l.label || "Org chart"}</b>
+                <button onClick={() => copy(l)} style={btn(true)}>Copy link</button>
+                <a href={urlOf(l)} target="_blank" rel="noreferrer" style={{ ...btn(false), textDecoration: "none" }}>Open</a>
+                <button onClick={() => revoke(l)} style={btn(false, T.red)}>Turn off</button>
+              </div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
+                <select value={l.view} onChange={(e) => update(l, { view: e.target.value })} style={{ fontSize: 12, padding: "3px 6px", borderRadius: 6, border: `1px solid ${T.border}`, background: T.surface2, color: T.text }}>
+                  {SHARE_VIEWS.map(([v, lab]) => <option key={v} value={v}>{lab}</option>)}
+                </select>
+                {toggle(l.show_pay, "Pay", () => update(l, { show_pay: !l.show_pay }), true)}
+                {toggle(l.show_roles, "Responsibilities & KPIs", () => update(l, { show_roles: !l.show_roles }))}
+                {toggle(l.allow_notes, "Notes", () => update(l, { allow_notes: !l.allow_notes }))}
+                <span style={{ fontSize: 11, color: T.text3, marginLeft: "auto" }}>{l.views || 0} views{l.last_viewed_at ? `, last ${new Date(l.last_viewed_at).toLocaleDateString()}` : ""} · {l.notes} notes</span>
+              </div>
+            </div>
+          ))}
+          {off.length > 0 && <div style={{ fontSize: 11, color: T.text3, marginTop: 6 }}>Turned off: {off.map((l) => l.label || "Org chart").join(", ")}</div>}
+        </>)}
+
+        {tab === "notes" && (<>
+          <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12, color: T.text2, marginBottom: 10 }}>
+            <input type="checkbox" checked={showResolved} onChange={() => setShowResolved(!showResolved)} />Show resolved
+          </label>
+          {!shownNotes.length && <div style={{ fontSize: 12, color: T.text3 }}>{notes.length ? "No open notes." : "No notes yet. Notes people leave on a shared link show here and as a badge on the person's card."}</div>}
+          {shownNotes.map((n) => (
+            <div key={n.id} style={{ ...card(), padding: 10, marginBottom: 8, opacity: n.resolved_at ? 0.6 : 1 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 12 }}>
+                <b style={{ color: T.text }}>{n.person_name || (n.person_id ? "Someone no longer on the chart" : "Whole chart")}</b>
+                <span style={{ color: T.text3 }}>{n.author} · {new Date(n.created_at).toLocaleString()} · {n.link_label || "link"}</span>
+                <span style={{ flex: 1 }} />
+                <button onClick={() => noteAct(n, "note_resolve", { resolved: !n.resolved_at })} style={btn(false)}>{n.resolved_at ? "Reopen" : "Resolve"}</button>
+                <button onClick={() => noteAct(n, "note_delete")} style={btn(false, T.red)}>Delete</button>
+              </div>
+              <div style={{ fontSize: 13, color: T.text2, whiteSpace: "pre-wrap", marginTop: 6 }}>{n.body}</div>
+            </div>
+          ))}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
 // Classic top-down org chart. Large groups of individual contributors stack
 // vertically under their manager so the chart stays readable.
-function BoxChart({ people, kids, subtree, byId, ctx, match, filtering, set, setEdit, addRole, reassign }) {
+function BoxChart({ noteCounts, people, kids, subtree, byId, ctx, match, filtering, set, setEdit, addRole, reassign }) {
   const [open, setOpen] = useState(() => new Set());
   const [closed, setClosed] = useState(() => new Set());
   const [zoom, setZoom] = useState(0.9);
@@ -702,6 +844,7 @@ function BoxChart({ people, kids, subtree, byId, ctx, match, filtering, set, set
           {cogs && <span style={{ fontSize: 9.5, fontWeight: 700, color: T.purple, border: `1px solid ${T.purple}55`, borderRadius: 8, padding: "0 5px" }}>COGS</span>}
           {p.currency && p.currency !== "USD" && <span style={{ fontSize: 9.5, color: T.text3 }}>{p.currency}</span>}
           {orphan && <span style={{ fontSize: 9.5, color: T.amber || T.yellow }}>reassign</span>}
+          {noteCounts?.get(p.id) > 0 && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#fff", background: T.accent, borderRadius: 8, padding: "0 6px" }} title="Open notes from share links (Share to read them)">{noteCounts.get(p.id)} note{noteCounts.get(p.id) === 1 ? "" : "s"}</span>}
           {(respOf(p).length > 0 || kpisOf(p).length > 0) && <span style={{ fontSize: 9.5, color: T.text3 }} title={[...respOf(p).map((r) => `• ${r}`), ...kpisOf(p).map((k) => `KPI: ${k.name}${k.target ? ` (${k.target})` : ""}`)].join("\n")}>{respOf(p).length} resp · {kpisOf(p).length} KPI</span>}
           <span style={{ flex: 1 }} />
           <button onClick={(e) => { e.stopPropagation(); set(p, gone ? { status: p.is_existing ? "keep" : "new", end_month: 12 } : { status: "remove", end_month: 0 }); }}

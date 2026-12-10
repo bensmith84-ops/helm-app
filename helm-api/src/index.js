@@ -184,6 +184,7 @@ require('./routes/notification-dispatch')(app, helpers);
 require('./routes/shopify-backfill')(app, helpers);
 require('./routes/scoreboard-remap')(app, helpers);
 require('./routes/public-form')(app, helpers);
+require('./routes/public-org')(app, helpers);
 require('./routes/asana-sync')(app, helpers);
 require('./routes/cost-explorer')(app, helpers);
 require('./routes/plm-rfp-assist')(app, helpers);
