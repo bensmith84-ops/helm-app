@@ -5,13 +5,14 @@
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { askAdvisor } from "../lib/rdAdvisor";
+import { askAdvisor, callWork } from "../lib/rdAdvisor";
 import { Icon, Chip, Seg, Modal, Progress, Avatar } from "./work/ui";
 import { renderMarkdown } from "./plmMarkdown";
 import * as C from "../../helm-api/src/lib/advisor/calc";
 import { CopilotPanel, GuidedFlow } from "./PLMCopilot";
 import { LabProgramTab } from "./PLMLab";
 import PLMPackaging from "./PLMPackaging";
+import PLMTasks, { useStageTasks, StageTasksCard } from "./PLMTasks";
 import { ProgramReviewsTab } from "./PLMReviews";
 import ChannelModel, { CM_CSS } from "./PLMChannelModel";
 
@@ -25,6 +26,7 @@ const STAGE_IX = Object.fromEntries(V3_STAGES.map((s, i) => [s.key, i]));
 const PRIORITY_TONE = { critical: "coral", high: "amber", medium: "amber", low: "slate" };
 const TABS = [
   { key: "overview", label: "Copilot", icon: "spark" },
+  { key: "tasks", label: "Tasks", icon: "check" },
   { key: "formula", label: "Formula", icon: "flask" },
   { key: "sourcing", label: "Sourcing", icon: "factory" },
   { key: "lab", label: "Lab results", icon: "flask" },
@@ -785,16 +787,20 @@ function TimelineTab({ program, d, ask, navigateToProject, setView }) {
 }
 
 // ───────────────────────── Stage gates ─────────────────────────
-function GatesTab({ program, d, onUpdate, reload }) {
+function GatesTab({ program, d, onUpdate, reload, navigateTo, go }) {
   const { orgId, user } = useAuth();
+  const stageWork = useStageTasks(program, program.current_stage); const [override, setOverride] = useState(false);
+  const critOpen = stageWork?.crit.length || 0;
   const cur = STAGE_IX[program.current_stage] ?? 0; const next = V3_STAGES[cur + 1];
   const [rd, setRd] = useState(() => loadLS(`plm.review.stage_readiness.${program.id}`)); const [busy, setBusy] = useState(false); const [err, setErr] = useState(null); const [confirm, setConfirm] = useState(null); const [notes, setNotes] = useState("");
   const stale = rd && rd.stage_at_review && rd.stage_at_review !== program.current_stage;
   const run = async () => { setBusy(true); setErr(null); const r = await askAdvisor({ action: "review", review_type: "stage_readiness", program_id: program.id }); setBusy(false); if (!r.success) { setErr(r.error || "The check didn't finish."); return; } const v = { ...r.result, generated_at: r.generated_at, stage_at_review: program.current_stage }; try { localStorage.setItem(`plm.review.stage_readiness.${program.id}`, JSON.stringify(v)); } catch {} setRd(v); };
   const decide = async (decision) => {
     const row = { org_id: orgId, program_id: program.id, from_stage: program.current_stage, to_stage: next?.key, review_date: today(), decision, decision_date: new Date().toISOString(), meeting_notes: notes || null, overall_score: rd && !stale ? Math.round(rd.readiness_score) : null, criteria: rd && !stale ? (rd.checklist || []) : null, created_by: user?.id || null };
+    if (decision === "approved" && critOpen) row.meeting_notes = [`Approved with ${critOpen} open high-priority task${critOpen === 1 ? "" : "s"} in ${V3_STAGES[cur].label}.`, row.meeting_notes].filter(Boolean).join("\n");
     const { error } = await supabase.from("plm_gate_reviews").insert(row);
     if (error) { setErr(error.message); return; }
+    if (decision === "deferred" && rd && !stale && (rd.blockers || []).length) callWork({ action: "gate", program_id: program.id, blockers: rd.blockers, gate_id: program.current_stage });
     if (decision === "approved" && next) { let b = supabase.from("plm_programs").update({ current_stage: next.key, stage_entered_at: new Date().toISOString() }).eq("id", program.id); if (orgId) b = b.eq("org_id", orgId); await b; onUpdate({ ...program, current_stage: next.key, stage_entered_at: new Date().toISOString() }); }
     setConfirm(null); setNotes(""); reload();
   };
@@ -821,11 +827,13 @@ function GatesTab({ program, d, onUpdate, reload }) {
             {(rd.blockers || []).length > 0 && <><div className="hw-eyebrow" style={{ margin: "14px 0 6px" }}>Blockers</div>{rd.blockers.map((b, i) => <Check key={i} warn={b.severity !== "critical"}><b>{b.item}</b>{b.next_action && <span style={{ color: "var(--ink3)" }}> — next: {b.next_action}</span>}</Check>)}</>}
             <div style={{ fontSize: 11.5, color: "var(--ink3)", marginTop: 10 }}>Checked {ago(rd.generated_at)}</div>
           </>}
+          {next && <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--line)" }}><StageTasksCard stage={program.current_stage} data={stageWork} navigateTo={navigateTo} onOpenTab={go ? () => go("tasks") : undefined} /></div>}
+          {next && critOpen > 0 && <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: 12.5, color: "var(--amber)" }}><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} />{critOpen} high-priority task{critOpen === 1 ? " is" : "s are"} still open in this stage. Approve anyway (it's noted on the gate record).</label>}
           {next && <div style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
             <button className="hw-btn" disabled={busy} onClick={run}><Icon name="spark" size={14} />{rd && !stale ? "Check again" : "Run readiness check"}</button>
             <span style={{ flex: 1 }} />
-            <button className="hw-btn" onClick={() => setConfirm("deferred")}>Request changes</button>
-            <button className="hw-btn primary" onClick={() => setConfirm("approved")}><Icon name="check" size={14} />Approve gate</button>
+            <button className="hw-btn" onClick={() => setConfirm("deferred")} title={rd && !stale && (rd.blockers || []).length ? "Records the decision and suggests a task for each blocker" : undefined}>Request changes</button>
+            <button className="hw-btn primary" disabled={critOpen > 0 && !override} title={critOpen > 0 && !override ? "Finish the high-priority tasks in this stage, or tick Approve anyway" : undefined} onClick={() => setConfirm("approved")}><Icon name="check" size={14} />Approve gate</button>
           </div>}
         </div>
       </div>
@@ -858,7 +866,7 @@ const SUBVIEWS = {
 export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, navigateTo, navigateToProject, linkCount, legacy, initialTab }) {
   const { orgId } = useAuth();
   const [tab, setTab] = useState(initialTab || "overview"); const [view, setView] = useState({}); const [drawer, setDrawer] = useState(null); const [menu, setMenu] = useState(false);
-  const [d, reload] = useProgramData(program, orgId);
+  const [d, reload] = useProgramData(program, orgId); const [openTasks, setOpenTasks] = useState(null);
   const [flow, setFlow] = useState(null);
   const openFlow = useCallback((kind, brief) => setFlow({ kind, brief, at: Date.now() }), []);
   const formula = useMemo(() => (d ? formulaStats(d, currentFormula(d.forms)) : null), [d]);
@@ -869,7 +877,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
   const cur = STAGE_IX[program.current_stage] ?? 0; const stage = V3_STAGES[cur];
   const art = d?.skus.map((s) => s.artwork_urls).flat().map((a) => (typeof a === "string" ? a : a?.url)).find((u) => /^https?:\/\/.+\.(png|jpe?g|webp|gif)(\?|$)/i.test(u || ""));
   const L = legacy || {};
-  const counts = d ? { formula: d.forms.length, sourcing: d.sourcing.length, claims: d.claims.length || (program.desired_claims || []).length, launch: d.issues.filter((i) => i.status !== "resolved" && i.status !== "closed").length } : {};
+  const counts = d ? { formula: d.forms.length, sourcing: d.sourcing.length, claims: d.claims.length || (program.desired_claims || []).length, launch: d.issues.filter((i) => i.status !== "resolved" && i.status !== "closed").length, tasks: openTasks ?? d.tasks.filter((x) => !["done", "cancelled"].includes(x.status)).length } : {};
   const body = () => {
     if (!d) return <div style={{ padding: 40, color: "var(--ink3)" }}>Loading program…</div>;
     if (tab === "overview") return <OverviewTab program={program} d={d} ask={ask} go={go} navigateToProject={navigateToProject} formula={formula} reload={reload} onUpdate={onUpdate} openFlow={openFlow} />;
@@ -880,10 +888,11 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
     if (tab === "claims") return sv === "evidence" ? legacyView(L.ClaimsSubstantiationTab && <L.ClaimsSubstantiationTab program={program} onUpdate={onUpdate} />) : sv === "regulatory" ? legacyView(L.RegClaimsTab && <L.RegClaimsTab programId={program.id} />) : sv === "tests" ? legacyView(L.TestResultsTab && <L.TestResultsTab programId={program.id} />) : <ClaimsTab program={program} d={d} ask={ask} setView={setSv} />;
     if (tab === "lab") return <LabProgramTab program={program} />;
     if (tab === "packaging") return <PLMPackaging programId={program.id} embedded />;
+    if (tab === "tasks") return <PLMTasks program={program} navigateTo={navigateTo} navigateToProject={navigateToProject} onCounts={setOpenTasks} />;
     if (tab === "reviews") return <ProgramReviewsTab program={program} />;
     if (tab === "pricing") return <PricingTab program={program} d={d} ask={ask} onUpdate={onUpdate} formula={formula} />;
     if (tab === "timeline") return sv === "projects" ? legacyView(L.LinkedWorkTab && <L.LinkedWorkTab programId={program.id} navigateTo={navigateTo} navigateToProject={navigateToProject} />) : <TimelineTab program={program} d={d} ask={ask} navigateToProject={navigateToProject} setView={setSv} />;
-    if (tab === "gates") return sv === "history" ? legacyView(L.GateReviewsTab && <L.GateReviewsTab programId={program.id} />) : <GatesTab program={program} d={d} onUpdate={onUpdate} reload={reload} />;
+    if (tab === "gates") return sv === "history" ? legacyView(L.GateReviewsTab && <L.GateReviewsTab programId={program.id} />) : <GatesTab program={program} d={d} onUpdate={onUpdate} reload={reload} navigateTo={navigateTo} go={go} />;
     if (tab === "launch") return sv === "issues" ? legacyView(L.IssuesTab && <L.IssuesTab programId={program.id} />) : legacyView(L.SKUsTab && <L.SKUsTab programId={program.id} />);
     return null;
   };

@@ -7,6 +7,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
+import { callWork } from "../lib/rdAdvisor";
 import { Icon, Chip, Modal, Seg, Avatar } from "./work/ui";
 
 const BUCKET = "packaging-artwork";
@@ -344,6 +345,7 @@ function ItemDetail({ item: item0, programs, people, onBack, onChanged, onOpenPr
     const st = rollup(next);
     await supabase.from("plm_pack_versions").update({ status: st, decided_by: st === "in_review" ? null : me, decided_at: st === "in_review" ? null : now }).eq("id", v.id);
     if (isLatest && !["released", "archived"].includes(item.status)) await supabase.from("plm_pack_items").update({ status: st, updated_at: now }).eq("id", item.id);
+    if (st === "changes_requested" && isLatest && item.program_id) callWork({ action: "scan", program_id: item.program_id });
     if (note) await supabase.from("plm_pack_comments").insert({ org_id: orgId, item_id: item.id, version_id: v.id, body: `${decision === "approved" ? "Approved" : "Requested changes"}: ${note}`, author_id: me, resolved: decision === "approved" });
     reload(); onChanged?.();
   };

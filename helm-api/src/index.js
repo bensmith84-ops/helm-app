@@ -178,6 +178,7 @@ require('./routes/plm-reviews')(app, helpers);
 require('./routes/plm-support-sync')(app, helpers);
 require('./routes/plm-support-hook')(app, helpers);
 require('./routes/plm-lab')(app, helpers);
+require('./routes/plm-work')(app, helpers);
 require('./routes/db-inspect')(app, helpers);
 // Ported from Supabase Edge Functions for the cutover.
 require('./routes/notification-dispatch')(app, helpers);

@@ -12,12 +12,13 @@ import { useResponsive } from "../lib/responsive";
 import { useAuth } from "../lib/auth";
 import PLMLibraryView from "./PLMLibrary";
 import { renderMarkdown } from "./plmMarkdown";
-import { askAdvisor } from "../lib/rdAdvisor";
+import { askAdvisor, callWork } from "../lib/rdAdvisor";
 import ProgramWorkspace from "./PLMProgram";
 import { IntakeModal, CopilotBriefing } from "./PLMCopilot";
 import ReviewsView from "./PLMReviews";
 import LabHome from "./PLMLab";
 import PLMPackaging from "./PLMPackaging";
+import PLMPortfolio from "./PLMPortfolio";
 const PrintBatchRecord = lazy(() => import("./PrintBatchRecord"));
 const PLMSourcingTab  = lazy(() => import("./PLMSourcingTab"));
 const PrintFormulaSheet = lazy(() => import("./PrintFormulaSheet"));
@@ -3127,7 +3128,7 @@ function NewProgramModal({ onClose, onCreated, orgId }) {
     if(!payload.org_id){ setSaving(false); alert("Unable to determine your organization. Please refresh and try again."); return; }
     const{data,error}=await supabase.from("plm_programs").insert(payload).select().single();
     if(error){ console.error("Program create error:", error, "Payload:", JSON.stringify(payload)); setSaving(false); alert("Failed to create program: " + (error.message || error.details || "Unknown error")); return; }
-    if(data)onCreated(data); setSaving(false);
+    if(data){ callWork({ action:"ensure_project", program_id:data.id }); onCreated(data); } setSaving(false);
   };
 
   const stepTitles=["Program Basics","Market & Channels","Claim Statements"];
@@ -3330,13 +3331,13 @@ function ProductRoadmap({ programs, allSkus, onSelectProgram, isMobile }) {
 
 // ─── MAIN PLM VIEW ────────────────────────────────────────────────────────────
 
-export default function PLMView({ navigateTo, navigateToProject } = {}) {
+export default function PLMView({ navigateTo, navigateToProject, initialView } = {}) {
   const { isMobile } = useResponsive();
   const { orgId } = useAuth();
   const [programs, setPrograms] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading, setLoading]   = useState(true);
-  const [view, setView]         = useState("programs");
+  const [view, setView]         = useState(initialView || "programs");
   const [scope, setScope]       = useState("all");
   const [layout, _setLayout]    = useState(() => { try { return localStorage.getItem("helm_plm_layout") === "board" ? "board" : "list"; } catch { return "list"; } });
   const setLayout = (v) => { _setLayout(v); try { localStorage.setItem("helm_plm_layout", v); } catch {} };
@@ -3415,7 +3416,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
         </div>
       ) : view==="dashboard" ? (
         <div className="plm-body">
-          {loading?<div style={{ color:T.text3,fontSize:13 }}>Loading programs…</div>:<LaunchDashboard programs={programs} stages={STAGES} linkCounts={linkCounts} onOpen={setSelected} onRunway={()=>setView("runway")} />}
+          {loading?<div style={{ color:T.text3,fontSize:13 }}>Loading programs…</div>:<div style={{ display:"flex",flexDirection:"column",gap:16 }}><LaunchDashboard programs={programs} stages={STAGES} linkCounts={linkCounts} onOpen={setSelected} onRunway={()=>setView("runway")} /><div style={{ maxWidth:1240,width:"100%",margin:"0 auto" }}><PLMPortfolio programs={programs} stages={STAGES} onOpen={setSelected} navigateToProject={navigateToProject} /></div></div>}
         </div>
       ) : view==="runway" ? (<>
         <div className="plm-bar">

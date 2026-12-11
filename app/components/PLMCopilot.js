@@ -10,7 +10,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { callCopilot, askAdvisor } from "../lib/rdAdvisor";
+import { callCopilot, askAdvisor, callWork } from "../lib/rdAdvisor";
 import { Icon, Chip, Modal } from "./work/ui";
 
 const STAGES = ["ideation", "concept", "feasibility", "development", "optimization", "validation", "scale_up", "regulatory", "launch_ready", "launched"];
@@ -155,6 +155,18 @@ function useAgentRuns(programId, orgId) {
 }
 
 // ───────── program panel ─────────
+// Turn a Copilot move into a task in the program's plan.
+function MoveTask({ program, move }) {
+  const [st, setSt] = useState("idle");
+  const add = async () => {
+    setSt("busy");
+    const r = await callWork({ action: "add_task", program_id: program.id, title: move.title, description: move.why || "", priority: move.priority === "blocker" ? "urgent" : move.priority === "gap" ? "high" : "medium", stage: program.current_stage, source: "copilot" });
+    setSt(r.success ? "done" : "err");
+  };
+  return <button className="hw-btn ghost sm" disabled={st === "busy" || st === "done"} onClick={add} title="Add this move to the program's tasks">
+    <Icon name={st === "done" ? "check" : "plus"} size={13} />{st === "done" ? "Added to tasks" : st === "busy" ? "Adding…" : st === "err" ? "Couldn't add, retry" : "Add as task"}</button>;
+}
+
 export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: reloadData, openFlow }) {
   const { orgId, user } = useAuth();
   const [runs, reloadRuns] = useAgentRuns(program.id, orgId);
@@ -280,7 +292,8 @@ export function CopilotPanel({ program, d, formula, ask, go, onUpdate, reload: r
       {!moves.length ? <div style={{ fontSize: 13, color: "var(--ink3)" }}>Nothing to do right now.</div> : <div className="cp-moves">{moves.map((m, i) => <div key={i} className={"cp-move" + (i < 2 ? " top" : "")}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="cp-n">{i + 1}</span><span className="cp-tag" style={{ color: m.priority === "blocker" ? "var(--coral)" : m.priority === "gap" ? "var(--amber)" : "var(--accent-ink)" }}>{m.priority === "blocker" ? "Blocker" : m.priority === "gap" ? "Gap" : "Improve"}</span><span style={{ flex: 1 }} /><span style={{ fontSize: 11.5, color: "var(--ink3)" }}>{m.effort}</span></div>
         <h4>{m.title}</h4><p>{m.why}</p>
-        <button className={"hw-btn sm" + (i < 2 ? " primary" : "")} style={{ alignSelf: "flex-start" }} onClick={() => act(m.kind, m)}>{m.cta || "Start"}</button>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><button className={"hw-btn sm" + (i < 2 ? " primary" : "")} onClick={() => act(m.kind, m)}>{m.cta || "Start"}</button>
+          <MoveTask program={program} move={m} /></div>
       </div>)}</div>}
     </div>
 
@@ -476,6 +489,7 @@ export function IntakeModal({ onClose, onCreated, initialText }) {
       target_launch_date: /^\d{4}-\d{2}-\d{2}$/.test(b.target_launch_date) ? b.target_launch_date : null, current_stage: "ideation", priority: "medium", created_by: user?.id || null };
     const { data: prog, error } = await supabase.from("plm_programs").insert(payload).select().single();
     if (error) { setBusy(false); setErr("Couldn't create the program: " + error.message); return; }
+    callWork({ action: "ensure_project", program_id: prog.id });
     if (moves.has("setup_claims") && payload.desired_claims.length) await supabase.from("plm_claims").insert(payload.desired_claims.map((t) => ({ org_id: orgId, program_id: prog.id, claim_text: t, claim_type: claimType(t), claim_category: "primary", status: "proposed", created_by: user?.id || null })));
     if (moves.has("source_cm")) startRun({ action: "source", kind: "source_cm", program_id: prog.id, brief: { product: [prog.name, prog.category, b.description].filter(Boolean).join(" — ").slice(0, 300), markets: b.markets, channels: b.channels, claims: payload.desired_claims.join(", "), target_unit_price: payload.target_unit_price ? `$${payload.target_unit_price}` : "", near: HOME_NODES } });
     if (moves.has("draft_formula")) askAdvisor({ program_id: prog.id, mode: "chemist", question: `Draft a starting formula (v0.1) for the new program ${prog.name}: ${b.description}. It must support these claims: ${payload.desired_claims.join(", ") || "none yet"}. Benchmark leading products in this category, explain each ingredient's role and level, then create it in Helm with create_formulation and add_formula_items.` });
