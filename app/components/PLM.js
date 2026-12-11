@@ -17,6 +17,7 @@ import ProgramWorkspace from "./PLMProgram";
 import { IntakeModal, CopilotBriefing } from "./PLMCopilot";
 import ReviewsView from "./PLMReviews";
 import LabHome from "./PLMLab";
+import PLMPackaging from "./PLMPackaging";
 const PrintBatchRecord = lazy(() => import("./PrintBatchRecord"));
 const PLMSourcingTab  = lazy(() => import("./PLMSourcingTab"));
 const PrintFormulaSheet = lazy(() => import("./PrintFormulaSheet"));
@@ -3392,7 +3393,7 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
           <button className="hw-btn primary" onClick={()=>{setIntakeText("");setShowIntake(true);}}><Icon name="spark" size={15} />New program</button>
         </div>
         <div className="hw-tabs" style={{ marginTop:8 }}>
-          {[["programs","Programs","list"],["runway","Runway","timeline"],["dashboard","Dashboard","chart"],["reviews","Reviews","star"],["lab","Lab","flask"],["library","Library","folder"],["ai","AI agent","zap"]].map(([k,label,icon])=>(
+          {[["programs","Programs","list"],["runway","Runway","timeline"],["dashboard","Dashboard","chart"],["reviews","Reviews","star"],["lab","Lab","flask"],["packaging","Packaging","box"],["library","Library","folder"],["ai","AI agent","zap"]].map(([k,label,icon])=>(
             <button key={k} className={"hw-tab"+(view===k?" on":"")} onClick={()=>setView(k)}><Icon name={icon} size={15} />{label}</button>
           ))}
         </div>
@@ -3404,6 +3405,8 @@ export default function PLMView({ navigateTo, navigateToProject } = {}) {
         </div>
       ) : view==="lab" ? (
         <LabHome onOpenProgram={setSelected} />
+      ) : view==="packaging" ? (
+        <PLMPackaging onOpenProgram={setSelected} />
       ) : view==="reviews" ? (
         <ReviewsView programs={programs} onOpenProgram={setSelected} onStartProgram={(text)=>{setIntakeText(text);setShowIntake(true);}} />
       ) : view==="library" ? (
