@@ -146,6 +146,25 @@ function useReviewData(orgId) {
   return { products, stats, runs, reload };
 }
 
+// Programs tied to a review category: linked to a card in it (directly or via links), or named for it.
+const CAT_WORDS = { laundry_sheets: ["laundry sheet", "detergent sheet"], laundry_detergent: ["laundry detergent", "liquid detergent", "laundry pod"], dish_tabs: ["dish", "dishwasher"], stain_remover: ["stain"], toilet: ["toilet"], multi_surface: ["multi-surface", "multi surface", "all-purpose", "all purpose", "surface clean", "hocl", "hypochlorous"], scent_booster: ["scent booster", "scent bead"], other: [] };
+async function categoryPrograms(cat, cards, programs) {
+  const ids = new Set(cards.map((p) => p.program_id).filter(Boolean));
+  if (cards.length) { const { data } = await supabase.from("plm_program_review_links").select("program_id").in("product_id", cards.map((p) => p.id)); (data || []).forEach((l) => ids.add(l.program_id)); }
+  const words = CAT_WORDS[cat] || [];
+  const why = (g) => { const linked = ids.has(g.id); const nm = words.some((w) => String(g.name || "").toLowerCase().includes(w)); return linked ? "linked to a review card here" : nm ? "named for this category" : null; };
+  const list = programs.map((g) => ({ ...g, why: why(g) })).filter((g) => g.why);
+  if (!list.length) return [];
+  const { data: projects } = await supabase.from("projects").select("id,plm_program_id").in("plm_program_id", list.map((g) => g.id)).is("deleted_at", null);
+  const pids = (projects || []).map((x) => x.id);
+  const { data: tasks } = pids.length ? await supabase.from("tasks").select("project_id,status,due_date").in("project_id", pids).is("parent_task_id", null).is("deleted_at", null) : { data: [] };
+  const today = new Date().toISOString().slice(0, 10);
+  return list.map((g) => { const mine = (projects || []).filter((x) => x.plm_program_id === g.id).map((x) => x.id); const t = (tasks || []).filter((x) => mine.includes(x.project_id));
+    const done = t.filter((x) => x.status === "done" || x.status === "cancelled").length;
+    return { ...g, tasks: t.length ? { total: t.length, done, overdue: t.filter((x) => !(x.status === "done" || x.status === "cancelled") && x.due_date && x.due_date < today).length } : null }; })
+    .sort((a, b) => ({ high: 0, medium: 1, low: 2 }[a.priority] ?? 3) - ({ high: 0, medium: 1, low: 2 }[b.priority] ?? 3));
+}
+
 export default function ReviewsView({ programs, onOpenProgram, onStartProgram }) {
   const { orgId, user } = useAuth();
   const { products, stats, runs, reload } = useReviewData(orgId);
@@ -155,27 +174,33 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
   const counts = useMemo(() => Object.fromEntries(REVIEW_CATS.map(([k]) => [k, (products || []).filter((p) => p.category === k).length])), [products]);
   const opps = runs.find((r) => r.kind === "review_opps" && r.status === "done" && r.input?.category === cat);
   const oursReady = inCat.filter((p) => p.is_ours && p.insights);
+  const compsReady = inCat.filter((p) => !p.is_ours && p.insights);
   // Category report: our range side by side, competitors, opportunities and range-level formula
   // recommendations (written first when missing or older than the newest read-out or scan; 1-3 minutes).
+  // In a category we don't sell in yet, it's a new-category report: the competitor landscape,
+  // shared gaps, our programs in flight and a concept formula.
   const [repErr, setRepErr] = useState(null);
   const categoryReport = (rewrite) => {
-    setRepErr(null); const c = cat;
+    setRepErr(null); const c = cat; const isNew = !oursReady.length;
     const r = openProductReport(async (status) => {
+      status("Finding the programs tied to this category…");
+      const progs = await categoryPrograms(c, inCat, programs || []);
       const { data: last } = await supabase.from("plm_agent_runs").select("result,finished_at,input").eq("org_id", orgId).eq("kind", "review_formula_category").eq("status", "done").order("created_at", { ascending: false }).limit(20);
-      let rec = (last || []).find((x) => x.input?.category === c);
-      const newest = [...oursReady.map((p) => p.analyzed_at), opps?.finished_at].filter(Boolean).sort().pop();
+      let rec = (last || []).find((x) => x.input?.category === c && (x.result?.scope === "concept") === isNew);
+      const newest = [...(isNew ? compsReady : oursReady).map((p) => p.analyzed_at), opps?.finished_at].filter(Boolean).sort().pop();
       if (rewrite || !rec || (newest && rec.finished_at < newest)) {
-        status(`Writing formula recommendations across our ${REVIEW_CATS.find(([k]) => k === c)?.[1] || c} range. This takes 1 to 3 minutes; keep this tab open.`);
-        const fr = await callReviews({ action: "formula_category", category: c });
+        const label = REVIEW_CATS.find(([k]) => k === c)?.[1] || c;
+        status(isNew ? `Writing a concept formula for a new ${label} product, aimed at the gaps competitors share. This takes 1 to 3 minutes; keep this tab open.` : `Writing formula recommendations across our ${label} range. This takes 1 to 3 minutes; keep this tab open.`);
+        const fr = await callReviews({ action: "formula_category", category: c, program_ids: progs.map((g) => g.id) });
         if (!fr.success) throw new Error(fr.error || "The formula recommendations didn't finish.");
         rec = { result: fr.run?.result, finished_at: fr.run?.finished_at || new Date().toISOString() };
         reload();
       }
       status("Gathering reviews, surveys, competitors and opportunities…");
       const reviews = {};
-      await Promise.all(oursReady.map(async (p) => { const { data } = await supabase.from("plm_reviews").select("rating,title,body,source,reviewed_at,moderation").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(600); reviews[p.id] = data || []; }));
+      await Promise.all((isNew ? compsReady : oursReady).map(async (p) => { const { data } = await supabase.from("plm_reviews").select("rating,title,body,source,url,reviewed_at,moderation").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(600); reviews[p.id] = data || []; }));
       return buildCategoryReportHtml({ category: c, ours: oursReady.map((p) => ({ p, st: stats[p.id] })), competitors: inCat.filter((p) => !p.is_ours).map((p) => ({ p, st: stats[p.id] })),
-        reviews, programs: programs || [], opps: opps ? { ...opps.result, finished_at: opps.finished_at } : null, recs: rec?.result || null, recsAt: rec?.finished_at });
+        reviews, programs: progs, opps: opps ? { ...opps.result, finished_at: opps.finished_at } : null, recs: rec?.result || null, recsAt: rec?.finished_at });
     });
     if (r.error) setRepErr(r.error);
   };
@@ -209,7 +234,7 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
       <button className="hw-btn" onClick={() => setModal({ kind: "csv" })}><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Upload CSV</button>
       <button className="hw-btn" onClick={() => setModal({ kind: "amazon" })} title="Import Amazon review topics from a Helium 10 or Amazon Customer Feedback file"><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Import Amazon topics</button>
       <SurveyButton products={inCat.length ? inCat : products} run={run} onDone={reload} />
-      <button className="hw-btn" disabled={!oursReady.length} title={oursReady.length ? "Our range, competitors, opportunities and formula recommendations for this category, to save as PDF and share. Shift-click to rewrite the formula recommendations." : "Read the reviews on at least one of our products here first"} onClick={(e) => categoryReport(e.shiftKey)}><Icon name="spark" size={14} />Category report</button>
+      <button className="hw-btn" disabled={!oursReady.length && !compsReady.length} title={oursReady.length ? "Our range, competitors, opportunities and formula recommendations for this category, to save as PDF and share. Shift-click to rewrite the formula recommendations." : compsReady.length ? "We don't sell here yet: the competitor landscape, shared gaps, our programs in this category and a concept formula, to save as PDF and share. Shift-click to rewrite the concept." : "Read the reviews on at least one product here first"} onClick={(e) => categoryReport(e.shiftKey)}><Icon name="spark" size={14} />Category report</button>
       <button className="hw-btn primary" disabled={busy.opps || analyzed < 2} title={analyzed < 2 ? "Analyse at least two products first" : ""} onClick={() => run("opps", { action: "opps", category: cat })}><Icon name="target" size={14} />{busy.opps ? "Scanning…" : "Find opportunities"}</button>
     </div>
     {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
