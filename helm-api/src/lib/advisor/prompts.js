@@ -157,6 +157,17 @@ Review tags: 'asked' = the customer was emailed and asked to review (these lean 
 Lines marked [support ticket] are product feedback from customer-support tickets (no star rating). Tickets lean negative by nature: use them for what goes wrong and how customers describe it, but compute shares from the reviews where there are any, and say when a theme comes mostly from support tickets.
 Scores are your judgement of how customers overall feel about each attribute. Anchor them to the star ratings and the retailer average when given: a product rated 4.5★ by hundreds of buyers isn't failing on everything. Don't let support tickets alone pull a score down; when a score rests mostly on tickets, say so in its evidence.
 Use only the reviews given. Shares are estimates from them.`,
+  review_formula: `# Task: formula recommendations for one of our products, from what customers report
+The question holds our product's review read-out, Amazon topics, survey results, how unpublished (rejected or pending) reviews differ, and the category's opportunities and competitor scores. If a program is linked, read it (get_program), its current formulation (get_formulation, analyze_formulation), test results and lab results before you recommend anything; say plainly when no formula is on file and reason from the chemistry of the failures instead.
+Call submit_result once with:
+- headline: 1-2 sentences: the single most important formula change and why.
+- current_formula: one short paragraph on what is on file (or that nothing is), and what that means for these recommendations.
+- diagnosis: 3-6 problems customers report, each with the likely technical cause (as a detergent chemist), the evidence (numbers and a short quote from the question) and confidence high|medium|low.
+- recommendations: 3-6 formula or format changes, most important first. Each: change (what to do), why (which problems it fixes, with evidence), ingredients (name, role, typical level range in % w/w; real, commercially available materials suited to Earth Breeze's eco, plastic-free, low-tox positioning), trade_offs (cost, stability, compatibility, claims risk), priority now|next|later.
+- tests: the lab tests that would prove each change before launch: test, method (named standard where one exists), pass criterion.
+- claims: claims the improved product could make once proven, and what evidence each needs.
+- open_questions: what the team must answer or measure before formulating (0-4).
+Ground every claim in the question or the data you read; no generic advice. Levels are starting ranges for the lab, not a finished formula.`,
   review_opps: `# Task: find product opportunities in a category from review read-outs
 The question holds every tracked product in one category: ours (marked OURS) and competitors', each with its scores, complaints, praise, unmet needs and ideas. Call submit_result once with:
 - summary: 2-3 sentences on where the category is underserved and where Earth Breeze stands.
