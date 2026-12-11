@@ -95,19 +95,24 @@ const clip = (t, k) => (t && t.length > k ? t.slice(0, k) + '…' : t || '');
 // Pick up to ~300 reviews for the read-out, keeping every low rating first.
 // Support tickets ('cx', no rating) get their own share so they neither crowd out
 // reviews nor get dropped.
+const isUnpublished = (r) => r.moderation === 'rejected' || r.moderation === 'pending';
 function sampleReviews(rows) {
   const cx = rows.filter((r) => r.source === 'cx');
-  const revs = rows.filter((r) => r.source !== 'cx');
+  const unpub = rows.filter((r) => r.source !== 'cx' && isUnpublished(r));
+  const revs = rows.filter((r) => r.source !== 'cx' && !isUnpublished(r));
   const low = revs.filter((r) => r.rating != null && r.rating <= 3);
   const rest = revs.filter((r) => !(r.rating != null && r.rating <= 3));
   const cxN = Math.min(cx.length, revs.length ? 80 : 300);
-  const lowN = Math.min(low.length, 180);
-  const out = [...low.slice(0, lowN), ...cx.slice(0, cxN), ...rest.slice(0, Math.max(0, 300 - lowN - cxN))];
+  // Rejected and pending reviews are mostly complaints: give them their own share so they
+  // inform the read-out without crowding out published low-star reviews.
+  const unN = Math.min(unpub.length, revs.length ? 90 : 300);
+  const lowN = Math.min(low.length, unN ? 130 : 180);
+  const out = [...low.slice(0, lowN), ...unpub.slice(0, unN), ...cx.slice(0, cxN), ...rest.slice(0, Math.max(0, 300 - lowN - unN - cxN))];
   let budget = 70000; const lines = [];
   for (const r of out) {
     const m = r.meta || {};
     const tags = [m.solicited ? 'asked' : null, m.incentivized ? 'incentivised' : null, m.recommended === false ? 'would not recommend' : null, m.quality != null ? `quality ${m.quality}` : null, m.value != null ? `value ${m.value}` : null].filter(Boolean).join(', ');
-    const line = r.source === 'cx' ? `- [support ticket${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 60)}: ${clip(r.body, 500)}` : `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}${tags ? ' · ' + tags : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
+    const line = r.source === 'cx' ? `- [support ticket${r.reviewed_at ? ' ' + r.reviewed_at : ''}] ${clip(r.title, 60)}: ${clip(r.body, 500)}` : `- [${r.rating ?? '?'}★ ${r.source}${r.reviewed_at ? ' ' + r.reviewed_at : ''}${tags ? ' · ' + tags : ''}${isUnpublished(r) ? ` · not published (${r.moderation})` : ''}] ${clip(r.title, 120)}${r.title ? ': ' : ''}${clip(r.body, 600)}`;
     if ((budget -= line.length) < 0) break;
     lines.push(line);
   }
@@ -257,12 +262,12 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         result = { listings, excerpts_saved: excerpts.length, themes: r.themes || [], notes: r.notes || null };
       } else if (action === 'analyze') {
         const isExcluded = excludeMatcher(product.exclude_terms);
-        const rows = ((await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta,url&order=reviewed_at.desc.nullslast&limit=2000`)) || []).filter((x) => !isExcluded(x.url, x.title, x.body));
+        const rows = ((await db.get(`/plm_reviews?product_id=eq.${product.id}&select=rating,title,body,source,reviewed_at,meta,url,moderation&order=reviewed_at.desc.nullslast&limit=3000`)) || []).filter((x) => !isExcluded(x.url, x.title, x.body));
         const amz = amazon.promptBlock(product.amazon_insights);
         const srv = survey.promptBlock(product.surveys);
         if (!rows?.length && !amz && !srv) throw new Error('No reviews stored for this product yet. Research it, add its Amazon ASIN, upload a CSV or a survey, or wait for support tickets to sync first.');
         const lines = sampleReviews(rows || []);
-        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${amz ? `\n${amz}\nAmazon's topics cover every Amazon review, so weigh them heavily for shares and scores; use the individual entries below for detail and quotes.\n\n` : ''}${srv ? `${srv}\nThe survey measures each aspect directly from customers who were asked; use it to anchor attribute scores (a top-2 box near 90% is strong, under 70% is a weakness) and treat its problem rates as how often issues happen across customers, not just among complainers. Name the survey when you use it.\n\n` : ''}${(rows || []).length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_analyze', question: `Product: ${product.brand ? product.brand + ' ' : ''}${product.name}${product.is_ours ? ' (Earth Breeze, ours)' : ''}. Category: ${CATEGORY[category] || category}.\n${product.published_rating ? `Retailer listings show ${product.published_rating}★ from ${product.published_count || '?'} ratings overall.\n` : ''}${amz ? `\n${amz}\nAmazon's topics cover every Amazon review, so weigh them heavily for shares and scores; use the individual entries below for detail and quotes.\n\n` : ''}${srv ? `${srv}\nThe survey measures each aspect directly from customers who were asked; use it to anchor attribute scores (a top-2 box near 90% is strong, under 70% is a weakness) and treat its problem rates as how often issues happen across customers, not just among complainers. Name the survey when you use it.\n\n` : ''}${(rows || []).length} reviews and support tickets stored; ${lines.length} included below (low ratings first, then support tickets, then the rest).${lines.some((l) => l.includes('· not published')) ? ` Lines marked "not published" are reviews customers submitted that were rejected or are pending moderation on our site, so the public never saw them. Treat them as real customer feedback (some may be spam, off-topic or about shipping and service rather than the product); they're why published ratings look better than what customers experience. In the summary, say where complaints come mostly from unpublished reviews.` : ''}\n\n${lines.join('\n')}`, resultSchema: SCHEMAS.analyze, maxSearch: 0, maxFetch: 0 });
         if (!run.result) throw new Error('The read-out did not finish. Try again.');
         result = { ...run.result, based_on: lines.length, stored: (rows || []).length, amazon: amz ? { asin: product.amazon_insights.asin, from: product.amazon_insights.from, to: product.amazon_insights.to } : undefined, surveys: srv ? product.surveys.map((x) => ({ id: x.id, title: x.title, completed: x.completed })) : undefined };
         await db.update('plm_review_products', `id=eq.${product.id}`, { insights: result, analyzed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
