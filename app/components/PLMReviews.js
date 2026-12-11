@@ -8,6 +8,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { callReviews, getSupportHookInfo } from "../lib/rdAdvisor";
 import { buildReviewReportHtml, openReviewReport } from "../lib/reviewReport";
+import { buildProductReportHtml, openProductReport } from "../lib/productReport";
 import { Icon, Chip, Modal, Seg } from "./work/ui";
 import { LabProductPanel } from "./PLMLab";
 import { SurveyPanel, SurveyCompare, SurveyButton, SurveyChip, SV_CSS } from "./PLMSurveys";
@@ -666,11 +667,41 @@ function ProductModal({ p, st, programs, busy, run, onClose, onChanged, onOpenPr
     });
     if (r.error) setExpErr(r.error);
   };
+  // Full product report: reviews, surveys, competitors, category opportunities and AI formula
+  // recommendations (written first when missing or older than the read-out; 1-3 minutes).
+  const fullReport = (rewrite) => {
+    setExpErr(null);
+    const r = openProductReport(async (status) => {
+      let card = p;
+      const stale = rewrite || !p.formula_recs || !p.formula_recs_at || (p.analyzed_at && p.formula_recs_at < p.analyzed_at);
+      if (stale) {
+        status("Writing formula recommendations from the reviews, survey, competitors and program data. This takes 1 to 3 minutes; keep this tab open.");
+        const fr = await callReviews({ action: "formula", product_id: p.id });
+        if (!fr.success) throw new Error(fr.error || "The formula recommendations didn't finish.");
+        const { data: fresh } = await supabase.from("plm_review_products").select("*").eq("id", p.id).single();
+        if (fresh) card = fresh;
+        onChanged();
+      }
+      status("Gathering reviews, competitors and opportunities…");
+      const [{ data: revs }, { data: comps }, { data: stats }, { data: runs }] = await Promise.all([
+        supabase.from("plm_reviews").select("rating,title,body,source,reviewed_at,url,moderation").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(2000),
+        supabase.from("plm_review_products").select("*").eq("org_id", card.org_id).eq("category", card.category).eq("is_ours", false).order("name"),
+        supabase.from("plm_review_product_stats").select("*").eq("org_id", card.org_id),
+        supabase.from("plm_agent_runs").select("result,finished_at,input").eq("org_id", card.org_id).eq("kind", "review_opps").eq("status", "done").order("created_at", { ascending: false }).limit(20),
+      ]);
+      const sm = Object.fromEntries((stats || []).map((x) => [x.product_id, x]));
+      const opps = (runs || []).find((x) => x.input?.category === card.category);
+      return buildProductReportHtml({ product: card, stats: sm[p.id] || st, reviews: revs || [], program: prog,
+        competitors: (comps || []).map((c) => ({ p: c, st: sm[c.id] })), opps: opps ? { ...opps.result, finished_at: opps.finished_at } : null, recs: card.formula_recs });
+    });
+    if (r.error) setExpErr(r.error);
+  };
   const tickets = st?.cx_n || 0; const rated = st?.rated_n || 0; const other = Math.max(0, (st?.n || 0) - tickets);
   const attrs = (ins?.attributes || []).slice().sort((a, b) => (b.mention_share || 0) - (a.mention_share || 0));
   return <Modal title={`${p.brand ? p.brand + " " : ""}${p.name}`} onClose={onClose} width={1000} full={full} onFull={toggleFull} footer={<>
     <span style={{ flex: 1, fontSize: 12.5, color: "var(--ink3)" }}>{expErr || (p.analyzed_at ? `Read-out from ${ago(p.analyzed_at)}` : "Not read yet")}</span>
-    <button className="hw-btn" disabled={!ins} title={ins ? "A formatted report to save as PDF" : "Read the reviews first"} onClick={exportReport}><Icon name="download" size={14} />Export report</button>
+    <button className="hw-btn" disabled={!ins} title={ins ? "This card's read-out as a PDF" : "Read the reviews first"} onClick={exportReport}><Icon name="download" size={14} />Reviews report</button>
+    {p.is_ours && <button className="hw-btn" disabled={!ins} title={ins ? `Reviews, survey, competitors, opportunities and formula recommendations, to save as PDF and share.${p.formula_recs_at ? " Shift-click to rewrite the formula recommendations." : " Writes formula recommendations first (1 to 3 minutes)."}` : "Read the reviews first"} onClick={(e) => fullReport(e.shiftKey)}><Icon name="spark" size={14} />Full product report</button>}
     <button className="hw-btn" disabled={working} onClick={() => run("r" + p.id, { action: "research", product_id: p.id })}><Icon name="globe" size={14} />{busy["r" + p.id] ? "Researching…" : "Research the web"}</button>
     <button className="hw-btn primary" disabled={working || (!st?.n && !p.amazon_insights && !(p.surveys || []).length)} onClick={() => run("a" + p.id, { action: "analyze", product_id: p.id })}><Icon name="spark" size={14} />{busy["a" + p.id] ? "Reading…" : ins ? "Read again" : "Read the reviews"}</button>
   </>}>
