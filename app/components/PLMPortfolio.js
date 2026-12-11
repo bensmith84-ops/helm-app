@@ -12,7 +12,7 @@ const TAG_COLORS = ["#3b82f6", "#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#eab
 const done = (t) => t.status === "done" || t.status === "cancelled";
 const fmtD = (d) => (d ? new Date(String(d).slice(0, 10) + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "2-digit" }) : "—");
 
-export default function PLMPortfolio({ programs, stages, onOpen, navigateToProject }) {
+export default function PLMPortfolio({ programs, stages, onOpen, navigateToProject, onChanged }) {
   const { orgId } = useAuth();
   const [d, setD] = useState(null); const [tick, setTick] = useState(0); const [show, setShow] = useState("flight");
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(null); const [tagFor, setTagFor] = useState(null); const [newTag, setNewTag] = useState("");
@@ -53,6 +53,7 @@ export default function PLMPortfolio({ programs, stages, onOpen, navigateToProje
     for (const x of r.prj) await supabase.from("projects").update({ objective_id: objective_id || null }).eq("id", x.id);
     r.p.objective_id = objective_id || null; reload();
   };
+  const setPriority = async (r, priority) => { await supabase.from("plm_programs").update({ priority }).eq("id", r.p.id); r.p.priority = priority; onChanged?.(r.p); reload(); };
   const toggleTag = async (programId, tagId) => {
     const ex = d.assigns.find((a) => a.program_id === programId && a.tag_id === tagId);
     if (ex) await supabase.from("launch_tag_assignments").delete().eq("id", ex.id);
@@ -72,10 +73,11 @@ export default function PLMPortfolio({ programs, stages, onOpen, navigateToProje
       <Seg value={show} options={[["flight", "In flight"], ["launched", "Launched"], ["all", "All"]]} onChange={setShow} /></div>
     {msg && <div className="pf-msg">{msg}</div>}
     {!d ? <div className="pf-muted" style={{ padding: 16 }}>Loading…</div> : <div className="pf-scroll"><table className="pf">
-      <thead><tr><th>Program</th><th>Stage</th><th>Target launch</th><th>Tasks</th><th>OKR</th><th>Tags</th><th /></tr></thead>
+      <thead><tr><th>Program</th><th>Priority</th><th>Stage</th><th>Target launch</th><th>Tasks</th><th>OKR</th><th>Tags</th><th /></tr></thead>
       <tbody>{rows.map((r) => { const st = SM[r.p.current_stage] || {}; const pct = r.total ? Math.round((r.done / r.total) * 100) : 0; const late = r.p.target_launch_date && r.p.current_stage !== "launched" && String(r.p.target_launch_date).slice(0, 10) < new Date().toISOString().slice(0, 10);
         return <tr key={r.p.id}>
           <td><button className="pf-name" onClick={() => onOpen(r.p)}>{r.p.name}</button></td>
+          <td><select className="pf-sel" style={{ width: 96 }} value={r.p.priority || "medium"} onChange={(e) => setPriority(r, e.target.value)}>{["critical", "high", "medium", "low"].map((x) => <option key={x} value={x}>{x[0].toUpperCase() + x.slice(1)}</option>)}</select></td>
           <td><span className="pf-stage"><i style={{ background: st.color }} />{st.label || r.p.current_stage}</span></td>
           <td className={late ? "pf-late" : ""}>{fmtD(r.p.target_launch_date)}</td>
           <td>{r.total ? <div className="pf-prog"><div className="pf-bar"><i style={{ width: pct + "%" }} /></div><span>{r.done}/{r.total}</span>{r.overdue > 0 && <Chip t="coral">{r.overdue} late</Chip>}</div> : <span className="pf-muted">No tasks</span>}</td>
@@ -86,7 +88,7 @@ export default function PLMPortfolio({ programs, stages, onOpen, navigateToProje
               <form onSubmit={(e) => { e.preventDefault(); createTag(r.p.id); }}><input value={newTag} onChange={(e) => setNewTag(e.target.value)} placeholder="New tag" /></form></div>}</td>
           <td>{r.prj[0] && navigateToProject ? <button className="hw-btn ghost sm" onClick={() => navigateToProject(r.prj[0].id)} title="Open the program's project">Project</button> : null}</td>
         </tr>; })}
-        {!rows.length && <tr><td colSpan={7} className="pf-muted" style={{ padding: 16 }}>No programs here.</td></tr>}</tbody>
+        {!rows.length && <tr><td colSpan={8} className="pf-muted" style={{ padding: 16 }}>No programs here.</td></tr>}</tbody>
     </table></div>}
   </div>;
 }

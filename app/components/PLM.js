@@ -3416,7 +3416,7 @@ export default function PLMView({ navigateTo, navigateToProject, initialView } =
         </div>
       ) : view==="dashboard" ? (
         <div className="plm-body">
-          {loading?<div style={{ color:T.text3,fontSize:13 }}>Loading programs…</div>:<div style={{ display:"flex",flexDirection:"column",gap:16 }}><LaunchDashboard programs={programs} stages={STAGES} linkCounts={linkCounts} onOpen={setSelected} onRunway={()=>setView("runway")} /><div style={{ maxWidth:1240,width:"100%",margin:"0 auto" }}><PLMPortfolio programs={programs} stages={STAGES} onOpen={setSelected} navigateToProject={navigateToProject} /></div></div>}
+          {loading?<div style={{ color:T.text3,fontSize:13 }}>Loading programs…</div>:<div style={{ display:"flex",flexDirection:"column",gap:16 }}><LaunchDashboard programs={programs} stages={STAGES} linkCounts={linkCounts} onOpen={setSelected} onRunway={()=>setView("runway")} /><div style={{ maxWidth:1240,width:"100%",margin:"0 auto" }}><PLMPortfolio programs={programs} stages={STAGES} onOpen={setSelected} navigateToProject={navigateToProject} onChanged={u=>setPrograms(p=>p.map(x=>x.id===u.id?{...u}:x))} /></div></div>}
         </div>
       ) : view==="runway" ? (<>
         <div className="plm-bar">
