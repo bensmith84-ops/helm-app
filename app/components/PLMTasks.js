@@ -61,7 +61,7 @@ export function useProgramWork(program, { autoCreate = true } = {}) {
 export default function PLMTasks({ program, navigateTo, navigateToProject, onCounts }) {
   const { orgId, user } = useAuth();
   const [d, reload, err] = useProgramWork(program);
-  const [showDone, setShowDone] = useState(false); const [open, setOpen] = useState(() => new Set([program.current_stage]));
+  const [showDone, setShowDone] = useState(false); const [open, setOpen] = useState(() => new Set([program.current_stage, "other"]));
   const [aiBusy, setAiBusy] = useState(false); const [msg, setMsg] = useState(null); const [ownersOpen, setOwnersOpen] = useState(false); const [tplBusy, setTplBusy] = useState(false);
   // Refresh suggestions from artwork, issues and tests each time the tab opens.
   useEffect(() => { let alive = true; callWork({ action: "scan", program_id: program.id }).then((r) => { if (alive && r.success && r.added) reload(); }); return () => { alive = false; }; }, [program.id, reload]);
@@ -69,7 +69,7 @@ export default function PLMTasks({ program, navigateTo, navigateToProject, onCou
   const groups = useMemo(() => {
     if (!d?.tasks) return [];
     const m = new Map(PLM_STAGES.map(([k, l]) => [k, { key: k, label: l, tasks: [] }]));
-    const other = { key: "other", label: "Other", tasks: [] };
+    const other = { key: "other", label: "Not filed under a stage", tasks: [] };
     for (const t of d.tasks) { const st = taskStage(t, d.sections); (m.get(st) || other).tasks.push(t); }
     const list = [...m.values(), other].filter((g) => g.tasks.length || g.key === program.current_stage);
     for (const g of list) g.tasks.sort((a, b) => (done(a) - done(b)) || String(a.due_date || "9999").localeCompare(String(b.due_date || "9999")) || (a.sort_order || 0) - (b.sort_order || 0));
@@ -122,7 +122,7 @@ export default function PLMTasks({ program, navigateTo, navigateToProject, onCou
     {groups.map((g) => {
       const isCur = g.key === program.current_stage; const isOpen = open.has(g.key);
       const left = g.tasks.filter((t) => !done(t)); const shown = showDone ? g.tasks : left;
-      const past = PLM_STAGES.findIndex(([k]) => k === g.key) < PLM_STAGES.findIndex(([k]) => k === program.current_stage);
+      const ix = PLM_STAGES.findIndex(([k]) => k === g.key); const past = ix >= 0 && ix < PLM_STAGES.findIndex(([k]) => k === program.current_stage);
       return <div key={g.key} className={"pt-sec" + (isCur ? " cur" : "")}>
         <button className="pt-sec-h" onClick={() => setOpen((s) => { const n = new Set(s); n.has(g.key) ? n.delete(g.key) : n.add(g.key); return n; })}>
           <Icon name={isOpen ? "chevD" : "chevR"} size={14} /><b>{g.label}</b>{isCur && <Chip t="blue">Current stage</Chip>}
