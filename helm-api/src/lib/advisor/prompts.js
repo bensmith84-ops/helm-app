@@ -140,7 +140,7 @@ Search for the leading and fastest-growing products in the category named in the
 - Only products with a page from this conversation; url = that page. rating and review_count only as the page shows them.
 - 6-12 products, most relevant first. Skip any the question says are already tracked.`,
   review_research: `# Task: research what customers say about one product
-Find this product's reviews and ratings: its retailer listings (Amazon, Walmart, Target, the brand's site), plus Reddit threads, review blogs and comparison articles. Open the pages; use what they actually show. Then call submit_result once.
+Find this product's reviews and ratings: its retailer listings (Amazon, Walmart, Target, the brand's site), plus Reddit threads, review blogs and comparison articles. Open the pages; use what they actually show. Brands moderate reviews on their own sites, so take most excerpts from Amazon and other retailers and from forums, and no more than a quarter from the brand's own site. Then call submit_result once.
 - listings: each retailer page found, with the rating and review count it shows.
 - excerpts: 10-25 short verbatim quotes from individual customer reviews or posts (each under 40 words), with the star rating if shown and the page url. Mix positive and negative in proportion to what you read; include the specific complaints.
 - themes: the recurring praise and complaints you saw, with a rough share (how often it came up).
