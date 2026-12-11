@@ -8,7 +8,6 @@ export const NAV_GROUPS = [
     { key: "inbox", icon: "📥", label: "Inbox" },
     { key: "okrs", icon: "◎", label: "OKRs" },
     { key: "projects", icon: "◫", label: "Projects" },
-    { key: "launches", icon: "🚀", label: "Launches" },
     { key: "scorecard", icon: "▣", label: "Scorecard" },
     { key: "scoreboard", icon: "▩", label: "Scoreboard" },
     { key: "learning", icon: "📚", label: "Learning" },

@@ -37,7 +37,6 @@ const SupportView = lazy(() => import("./components/Support"));
 const PeopleView = lazy(() => import("./components/People"));
 const ActivityView = lazy(() => import("./components/Activity"));
 const AIBuilderView = lazy(() => import("./components/AIBuilder"));
-const LaunchHubView = lazy(() => import("./components/LaunchHub"));
 const ESignView = lazy(() => import("./components/ESign"));
 
 const LazyFallback = () => (
@@ -493,7 +492,7 @@ export default function HelmApp() {
       case "activity": return <ActivityView setActive={setActive} />;
       case "settings": return <SettingsView isAdmin={isAdmin} allowedModules={allowedModules} />;
       case "ai-builder": return <AIBuilderView />;
-      case "launches": return <LaunchHubView />;
+      case "launches": return <PLMView navigateTo={navigateTo} navigateToProject={navigateToProject} initialView="dashboard" />;
       case "esign": return <ESignView />;
       default: return <DashboardView setActive={setActive} />;
     }
