@@ -180,7 +180,7 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       who = await resolveUserDb(req, { pool, verifyFirebase: verifyFb, fetchImpl });
       if (who.error) return res.status(who.error[0]).json({ success: false, error: who.error[1] });
       const body = req.body || {}; const action = body.action;
-      if (!['suggest', 'research', 'analyze', 'opps', 'formula', 'bv_sync', 'support_sync', 'amazon_pull', 'amazon_import', 'survey_import', 'survey_remove'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
+      if (!['suggest', 'research', 'analyze', 'opps', 'formula', 'formula_category', 'bv_sync', 'support_sync', 'amazon_pull', 'amazon_import', 'survey_import', 'survey_remove'].includes(action)) return res.status(400).json({ success: false, error: 'Unknown action' });
       const noAi = ['bv_sync', 'support_sync', 'amazon_pull', 'amazon_import', 'survey_import', 'survey_remove'];
       if (!noAi.includes(action) && !(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
       const db = who.db;
@@ -240,7 +240,7 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       }
 
       const client = makeClient(anthropicFactory);
-      const titles = { suggest: 'Suggest products to track', research: 'Research reviews', analyze: 'Analyse reviews', opps: 'Find opportunities', formula: 'Formula recommendations' };
+      const titles = { suggest: 'Suggest products to track', research: 'Research reviews', analyze: 'Analyse reviews', opps: 'Find opportunities', formula: 'Formula recommendations', formula_category: 'Range formula recommendations' };
       const row = await db.insert('plm_agent_runs', { org_id: who.orgId, program_id: product?.program_id || null, kind: `review_${action}`, title: `${titles[action]}${product ? ': ' + product.name : ` · ${CATEGORY[category] || category}`}`, status: 'running', input: { product_id: product?.id || null, category }, created_by: who.userId });
       runId = row?.id;
       const base = { client, db, userId: who.userId, orgId: who.orgId, allowWrites: false };
@@ -298,6 +298,25 @@ ${oppsRun?.result ? `\n## Category opportunities\n${JSON.stringify({ summary: op
         if (!run.result) throw new Error('The formula recommendations did not finish. Try again.');
         result = { ...run.result, program_id: programId, based_on_readout: product.analyzed_at };
         await db.update('plm_review_products', `id=eq.${product.id}`, { formula_recs: result, formula_recs_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      } else if (action === 'formula_category') {
+        // One set of recommendations for our whole range in a category (kept on the run record).
+        const all = (await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,program_id,insights,amazon_insights,surveys,published_rating,published_count`)) || [];
+        const ours = all.filter((p) => p.is_ours && p.insights);
+        if (!ours.length) throw new Error('Read the reviews on at least one of our products in this category first.');
+        const statRows = (await db.get(`/plm_review_product_stats?select=*&product_id=in.(${ours.map((p) => p.id).join(',')})`).catch(() => [])) || [];
+        const sm = Object.fromEntries(statRows.map((x) => [x.product_id, x]));
+        const links = (await db.get(`/plm_program_review_links?select=program_id,product_id&product_id=in.(${ours.map((p) => p.id).join(',')})`).catch(() => [])) || [];
+        const progIds = [...new Set([...ours.map((p) => p.program_id), ...links.map((l) => l.program_id)].filter(Boolean))];
+        const oppsRun = (await db.get(`/plm_agent_runs?kind=eq.review_opps&status=eq.done&input->>category=eq.${encodeURIComponent(category)}&select=result&order=created_at.desc&limit=1`).catch(() => []))?.[0];
+        const prodBlock = ours.map((p) => { const st = sm[p.id] || {}; const ins = p.insights;
+          return `## OURS ${p.name} [id ${p.id}]${p.published_rating ? ` · retailer ${p.published_rating}★ (${p.published_count})` : ''}${st.unpub_n ? ` · ${st.unpub_n} unpublished reviews; published ${st.avg_rating}★ vs all ${st.all_avg}★` : ''}
+${JSON.stringify({ summary: ins.summary, attributes: ins.attributes, complaints: (ins.complaints || []).slice(0, 5), praise: (ins.praise || []).slice(0, 3), unmet_needs: ins.unmet_needs, product_ideas: ins.product_ideas })}${amazon.promptBlock(p.amazon_insights) ? '\n' + amazon.promptBlock(p.amazon_insights) : ''}${survey.promptBlock(p.surveys) ? '\n' + survey.promptBlock(p.surveys) : ''}`; }).join('\n\n');
+        const comps = all.filter((p) => !p.is_ours && p.insights).map((c) => `- ${c.brand || ''} ${c.name}${c.published_rating ? ` (${c.published_rating}★)` : ''}: ${c.insights.summary || ''}`).join('\n');
+        const q = `Category: ${CATEGORY[category] || category}. Write recommendations for our whole range here, not one product: what every product in the range should change (shared base, process or format), then where each product should differ and why. Use the product ids below for product-specific changes (put them in the change text by name).${progIds.length ? ` Linked program ids: ${progIds.join(', ')} (read their formulations and tests).` : ' No programs are linked.'}
+\n${prodBlock.slice(0, 40000)}\n\n## Competitors\n${comps || '(none read)'}${oppsRun?.result ? `\n\n## Category opportunities\n${JSON.stringify({ summary: oppsRun.result.summary, opportunities: (oppsRun.result.opportunities || []).map((o) => ({ title: o.title, type: o.type, insight: o.insight, brief: o.brief })) })}` : ''}`;
+        run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_formula', question: q.slice(0, 70000), program_id: progIds[0] || undefined, resultSchema: SCHEMAS.formula, maxSearch: 3, maxFetch: 2 });
+        if (!run.result) throw new Error('The formula recommendations did not finish. Try again.');
+        result = { ...run.result, scope: 'category', product_ids: ours.map((p) => p.id), program_ids: progIds };
       } else {
         const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,amazon_insights,surveys,published_rating,published_count,price_note&order=is_ours.desc`);
         const ready = (prods || []).filter((p) => p.insights);

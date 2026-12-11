@@ -8,7 +8,7 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import { callReviews, getSupportHookInfo } from "../lib/rdAdvisor";
 import { buildReviewReportHtml, openReviewReport } from "../lib/reviewReport";
-import { buildProductReportHtml, openProductReport } from "../lib/productReport";
+import { buildProductReportHtml, buildCategoryReportHtml, openProductReport } from "../lib/productReport";
 import { Icon, Chip, Modal, Seg } from "./work/ui";
 import { LabProductPanel } from "./PLMLab";
 import { SurveyPanel, SurveyCompare, SurveyButton, SurveyChip, SV_CSS } from "./PLMSurveys";
@@ -154,6 +154,31 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
   const inCat = useMemo(() => (products || []).filter((p) => p.category === cat), [products, cat]);
   const counts = useMemo(() => Object.fromEntries(REVIEW_CATS.map(([k]) => [k, (products || []).filter((p) => p.category === k).length])), [products]);
   const opps = runs.find((r) => r.kind === "review_opps" && r.status === "done" && r.input?.category === cat);
+  const oursReady = inCat.filter((p) => p.is_ours && p.insights);
+  // Category report: our range side by side, competitors, opportunities and range-level formula
+  // recommendations (written first when missing or older than the newest read-out or scan; 1-3 minutes).
+  const [repErr, setRepErr] = useState(null);
+  const categoryReport = (rewrite) => {
+    setRepErr(null); const c = cat;
+    const r = openProductReport(async (status) => {
+      const { data: last } = await supabase.from("plm_agent_runs").select("result,finished_at,input").eq("org_id", orgId).eq("kind", "review_formula_category").eq("status", "done").order("created_at", { ascending: false }).limit(20);
+      let rec = (last || []).find((x) => x.input?.category === c);
+      const newest = [...oursReady.map((p) => p.analyzed_at), opps?.finished_at].filter(Boolean).sort().pop();
+      if (rewrite || !rec || (newest && rec.finished_at < newest)) {
+        status(`Writing formula recommendations across our ${REVIEW_CATS.find(([k]) => k === c)?.[1] || c} range. This takes 1 to 3 minutes; keep this tab open.`);
+        const fr = await callReviews({ action: "formula_category", category: c });
+        if (!fr.success) throw new Error(fr.error || "The formula recommendations didn't finish.");
+        rec = { result: fr.run?.result, finished_at: fr.run?.finished_at || new Date().toISOString() };
+        reload();
+      }
+      status("Gathering reviews, surveys, competitors and opportunities…");
+      const reviews = {};
+      await Promise.all(oursReady.map(async (p) => { const { data } = await supabase.from("plm_reviews").select("rating,title,body,source,reviewed_at,moderation").eq("product_id", p.id).order("reviewed_at", { ascending: false, nullsFirst: false }).limit(600); reviews[p.id] = data || []; }));
+      return buildCategoryReportHtml({ category: c, ours: oursReady.map((p) => ({ p, st: stats[p.id] })), competitors: inCat.filter((p) => !p.is_ours).map((p) => ({ p, st: stats[p.id] })),
+        reviews, programs: programs || [], opps: opps ? { ...opps.result, finished_at: opps.finished_at } : null, recs: rec?.result || null, recsAt: rec?.finished_at });
+    });
+    if (r.error) setRepErr(r.error);
+  };
   const run = async (key, body) => {
     setBusy((b) => ({ ...b, [key]: true })); setErr(null);
     const r = await callReviews(body);
@@ -184,9 +209,11 @@ export default function ReviewsView({ programs, onOpenProgram, onStartProgram })
       <button className="hw-btn" onClick={() => setModal({ kind: "csv" })}><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Upload CSV</button>
       <button className="hw-btn" onClick={() => setModal({ kind: "amazon" })} title="Import Amazon review topics from a Helium 10 or Amazon Customer Feedback file"><Icon name="download" size={14} style={{ transform: "rotate(180deg)" }} />Import Amazon topics</button>
       <SurveyButton products={inCat.length ? inCat : products} run={run} onDone={reload} />
+      <button className="hw-btn" disabled={!oursReady.length} title={oursReady.length ? "Our range, competitors, opportunities and formula recommendations for this category, to save as PDF and share. Shift-click to rewrite the formula recommendations." : "Read the reviews on at least one of our products here first"} onClick={(e) => categoryReport(e.shiftKey)}><Icon name="spark" size={14} />Category report</button>
       <button className="hw-btn primary" disabled={busy.opps || analyzed < 2} title={analyzed < 2 ? "Analyse at least two products first" : ""} onClick={() => run("opps", { action: "opps", category: cat })}><Icon name="target" size={14} />{busy.opps ? "Scanning…" : "Find opportunities"}</button>
     </div>
     {err && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{err}</div>}
+    {repErr && <div className="rv-card" style={{ color: "var(--coral)", fontSize: 13 }}>{repErr}</div>}
     <SupportStrip orgId={orgId} cat={cat} hasOurs={inCat.some((p) => p.is_ours)} onAddOurs={() => setModal({ kind: "add", ours: true })} onSynced={reload} />
 
     {!inCat.length ? <div className="rv-card" style={{ textAlign: "center", padding: "36px 20px" }}>
