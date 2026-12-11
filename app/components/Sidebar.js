@@ -36,6 +36,8 @@ export const NAV_GROUPS = [
 ];
 
 export const NAV_ITEMS = NAV_GROUPS.flatMap(g => g.items);
+// Modules folded into others; hidden even when a saved sidebar layout still lists them.
+export const RETIRED_NAV = new Set(["launches"]);
 
 export default function Sidebar({ active, setActive, expanded, setExpanded, badges = {}, profile, allowedModules, isAdmin, isExternal, orgId, orgs, switchOrg }) {
   const w = expanded ? 216 : 52;
@@ -78,7 +80,7 @@ export default function Sidebar({ active, setActive, expanded, setExpanded, badg
         return {
           label: g.label,
           items: merged
-            .filter(i => i.visible !== false)
+            .filter(i => i.visible !== false && !RETIRED_NAV.has(i.key))
             .map(i => {
               const def = NAV_ITEMS.find(n => n.key === i.key);
               return def ? { ...def, ...i } : i;

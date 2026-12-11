@@ -7,7 +7,7 @@ import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 import { notifySlack } from "../lib/slack";
 import { invokeFunction } from "../lib/invokeFunction";
-import { NAV_ITEMS, NAV_GROUPS } from "./Sidebar";
+import { NAV_ITEMS, NAV_GROUPS, RETIRED_NAV } from "./Sidebar";
 import MetabaseBrowser from "./MetabaseBrowser";
 
 const ALL_TABS = ["Profile","Organization","Organizations","Integrations","Notifications","About"];
@@ -184,7 +184,7 @@ export default function SettingsView({ isAdmin, allowedModules }) {
       setNavItems(ordered);
       // Init sidebar config
       if (profile?.sidebar_config?.groups) {
-        setSidebarGroups(profile.sidebar_config.groups);
+        setSidebarGroups(profile.sidebar_config.groups.map(g => ({ ...g, items: g.items.filter(i => !RETIRED_NAV.has(i.key)) })));
       } else {
         setSidebarGroups(NAV_GROUPS.map(g => ({ label: g.label, items: g.items.map(i => ({ key: i.key, icon: i.icon, label: i.label, visible: true, adminOnly: i.adminOnly })) })));
       }
