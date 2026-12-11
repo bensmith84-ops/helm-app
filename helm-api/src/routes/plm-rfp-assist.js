@@ -199,8 +199,19 @@ When scoring:
         const persona = AGENT_PROMPTS[agent];
         if (!persona) return res.status(400).json({ error: `Unknown agent: ${agent}`, available: Object.keys(AGENT_PROMPTS) });
         const base = await engine(req);
-        const run = await runAdvisor({ ...base, mode: persona.mode, question: user_message, history, program_id: body.program_id || program?.id || null, rfp_id: body.rfp_id || rfp?.id || null, extraContext: screenContext(body) });
-        return res.json({ ok: true, reply: run.text, agent, agent_name: persona.name, agent_emoji: persona.emoji, sources: run.sources, created_items: run.created, model: run.model });
+        const programId = body.program_id || program?.id || null;
+        const run = await runAdvisor({ ...base, mode: persona.mode, question: user_message, history, program_id: programId, rfp_id: body.rfp_id || rfp?.id || null, extraContext: screenContext(body) });
+        // Saved like every other agent chat, so it survives leaving the tab and shows in the AI agent tab.
+        let convId = body.conversation_id || null;
+        try {
+          if (!convId) { const c = await base.db.insert('plm_ai_conversations', { org_id: base.orgId, program_id: programId, user_id: base.userId, title: `${persona.emoji} ${persona.name}: ${String(user_message)}`.slice(0, 80) }); convId = c?.id || null; }
+          if (convId) await base.db.insertMany('plm_ai_messages', [
+            { conversation_id: convId, role: 'user', content: String(user_message), tokens_in: null, tokens_out: null },
+            { conversation_id: convId, role: 'assistant', content: run.text, tokens_in: run.usage?.input_tokens ?? null, tokens_out: run.usage?.output_tokens ?? null },
+          ]);
+          if (convId) await base.db.update('plm_ai_conversations', `id=eq.${encodeURIComponent(convId)}`, { updated_at: new Date().toISOString() }).catch(() => null);
+        } catch (e) { console.error('[plm-rfp-assist] persist failed:', e.message); }
+        return res.json({ ok: true, reply: run.text, agent, agent_name: persona.name, agent_emoji: persona.emoji, sources: run.sources, created_items: run.created, model: run.model, conversation_id: convId });
       }
 
       // ── DRAFT BRIEF (legacy short-form) ──
