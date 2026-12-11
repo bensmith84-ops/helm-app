@@ -304,7 +304,26 @@ ${oppsRun?.result ? `\n## Category opportunities\n${JSON.stringify({ summary: op
         // One set of recommendations for our whole range in a category (kept on the run record).
         const all = (await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,program_id,insights,amazon_insights,surveys,published_rating,published_count`)) || [];
         const ours = all.filter((p) => p.is_ours && p.insights);
-        if (!ours.length) throw new Error('Read the reviews on at least one of our products in this category first.');
+        if (!ours.length) {
+          // A category we don't sell in yet: a concept formula for the product we'd launch,
+          // aimed at the gaps every competitor shares, reading any programs already in flight.
+          const compsReady = all.filter((p) => !p.is_ours && p.insights);
+          if (!compsReady.length) throw new Error('Read the reviews on at least one product in this category first.');
+          const links = all.length ? ((await db.get(`/plm_program_review_links?select=program_id&product_id=in.(${all.map((p) => p.id).join(',')})`).catch(() => [])) || []) : [];
+          const asked = (Array.isArray(body.program_ids) ? body.program_ids : []).filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)));
+          const candIds = [...new Set([...all.map((p) => p.program_id), ...links.map((l) => l.program_id), ...asked].filter(Boolean))];
+          const progs = candIds.length ? ((await db.get(`/plm_programs?id=in.(${candIds.join(',')})&select=id,name,current_stage,program_type,description`).catch(() => [])) || []) : [];
+          const progIds = progs.map((g) => g.id);
+          const cStats = Object.fromEntries((((await db.get(`/plm_review_product_stats?select=*&product_id=in.(${compsReady.map((p) => p.id).join(',')})`).catch(() => [])) || [])).map((x) => [x.product_id, x]));
+          const oppsRun = (await db.get(`/plm_agent_runs?kind=eq.review_opps&status=eq.done&input->>category=eq.${encodeURIComponent(category)}&select=result&order=created_at.desc&limit=1`).catch(() => []))?.[0];
+          const compBlock = compsReady.map((c) => `## ${c.brand ? c.brand + ' ' : ''}${c.name} [id ${c.id}]${c.published_rating ? ` · ${c.published_rating}★ (${c.published_count || '?'} ratings)` : ''} · ${cStats[c.id]?.n || 0} public quotes${c.amazon_insights ? ' + Amazon review topics' : ''}
+${JSON.stringify({ summary: c.insights.summary, attributes: c.insights.attributes, complaints: (c.insights.complaints || []).slice(0, 6), praise: (c.insights.praise || []).slice(0, 4), unmet_needs: c.insights.unmet_needs, product_ideas: c.insights.product_ideas })}${amazon.promptBlock(c.amazon_insights) ? '\n' + amazon.promptBlock(c.amazon_insights) : ''}`).join('\n\n');
+          const q = `Category: ${CATEGORY[category] || category}. Earth Breeze does NOT sell in this category yet. Write a concept formula for the product we would launch here, not changes to an existing product. Aim it at the gaps every competitor shares (attributes where even the best competitor is weak, and complaints that recur across brands), keep what customers praise in the leaders, and fit Earth Breeze's eco, plastic-free, low-tox positioning. In current_formula, say what (if anything) is on file in the programs below and what that means. In diagnosis, list the shared failures across competitors and their likely technical causes (name which brands). In recommendations, give the concept's formula and format choices as "change" items, most important first. Tests should prove we beat the category leader on those gaps; claims are what we could say once proven.${progs.length ? `\n\n## Our programs in this category (read their formulations, tests and lab results)\n${progs.map((g) => `- ${g.name} [id ${g.id}] · stage ${g.current_stage || '?'}${g.program_type ? ` · ${g.program_type}` : ''}${g.description ? `: ${String(g.description).slice(0, 400)}` : ''}`).join('\n')}` : '\n\nNo programs are linked to this category yet.'}
+\n## Competitors (public evidence only)\n${compBlock.slice(0, 50000)}${oppsRun?.result ? `\n\n## Category opportunities\n${JSON.stringify({ summary: oppsRun.result.summary, matrix: oppsRun.result.matrix, opportunities: (oppsRun.result.opportunities || []).map((o) => ({ title: o.title, type: o.type, insight: o.insight, brief: o.brief })) }).slice(0, 15000)}` : ''}`;
+          run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_formula', question: q.slice(0, 70000), program_id: progIds[0] || undefined, resultSchema: SCHEMAS.formula, maxSearch: 3, maxFetch: 2 });
+          if (!run.result) throw new Error('The concept formula did not finish. Try again.');
+          result = { ...run.result, scope: 'concept', product_ids: compsReady.map((p) => p.id), program_ids: progIds };
+        } else {
         const statRows = (await db.get(`/plm_review_product_stats?select=*&product_id=in.(${ours.map((p) => p.id).join(',')})`).catch(() => [])) || [];
         const sm = Object.fromEntries(statRows.map((x) => [x.product_id, x]));
         const links = (await db.get(`/plm_program_review_links?select=program_id,product_id&product_id=in.(${ours.map((p) => p.id).join(',')})`).catch(() => [])) || [];
@@ -319,6 +338,7 @@ ${JSON.stringify({ summary: ins.summary, attributes: ins.attributes, complaints:
         run = await runAdvisor({ ...base, mode: 'chemist', task: 'review_formula', question: q.slice(0, 70000), program_id: progIds[0] || undefined, resultSchema: SCHEMAS.formula, maxSearch: 3, maxFetch: 2 });
         if (!run.result) throw new Error('The formula recommendations did not finish. Try again.');
         result = { ...run.result, scope: 'category', product_ids: ours.map((p) => p.id), program_ids: progIds };
+        }
       } else {
         const prods = await db.get(`/plm_review_products?category=eq.${encodeURIComponent(category)}&select=id,name,brand,is_ours,insights,amazon_insights,surveys,published_rating,published_count,price_note&order=is_ours.desc`);
         const ready = (prods || []).filter((p) => p.insights);

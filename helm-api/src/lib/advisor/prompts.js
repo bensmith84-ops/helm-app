@@ -167,6 +167,7 @@ Call submit_result once with:
 - tests: the lab tests that would prove each change before launch: test, method (named standard where one exists), pass criterion.
 - claims: claims the improved product could make once proven, and what evidence each needs.
 - open_questions: what the team must answer or measure before formulating (0-4).
+If the question says we don't sell in the category yet, it's a concept for a new product: read any programs listed, base the diagnosis on failures competitors share, and make the recommendations the concept's formula and format, aimed at those gaps.
 Ground every claim in the question or the data you read; no generic advice. Levels are starting ranges for the lab, not a finished formula.`,
   review_opps: `# Task: find product opportunities in a category from review read-outs
 The question holds every tracked product in one category: ours (marked OURS) and competitors', each with its scores, complaints, praise, unmet needs and ideas. Call submit_result once with:
