@@ -10,6 +10,8 @@ import { askAdvisor } from "../lib/rdAdvisor";
 const PLMRFPDetail = lazy(() => import("./PLMRFPDetail"));
 const PortalAdmin  = lazy(() => import("./ThreePLParcelRFP"));
 
+const AGENT_PREFIX = { sourcing_expert: "\u{1F9ED} Sourcing Expert:", rfp_writer: "\u{1F4DD} RFP Writer:" };
+const AGENT_NAME = { sourcing_expert: "Sourcing Expert", rfp_writer: "RFP Writer" };
 const SOURCING_TYPES = [
   { key: "ingredient",            label: "Ingredient",            icon: "🧪", color: "#3b82f6" },
   { key: "packaging",             label: "Packaging",             icon: "📦", color: "#8b5cf6" },
@@ -42,6 +44,22 @@ export default function PLMSourcingTab({ program }) {
   const [aiChat, setAiChat]           = useState([]);
   const [aiInput, setAiInput]         = useState("");
   const [selectedAgent, setSelectedAgent] = useState("sourcing_expert");
+  const [convId, setConvId] = useState(null);
+  // Expert-agent chats are saved (plm_ai_conversations); reopen the latest one for this program.
+  useEffect(() => {
+    if (!program?.id) return; let alive = true;
+    (async () => {
+      const { data: convs } = await supabase.from("plm_ai_conversations").select("id,title,updated_at").eq("program_id", program.id).order("updated_at", { ascending: false }).limit(30);
+      const c = (convs || []).find((x) => String(x.title || "").startsWith(AGENT_PREFIX.sourcing_expert) || String(x.title || "").startsWith(AGENT_PREFIX.rfp_writer));
+      if (!c || !alive) return;
+      const { data: msgs } = await supabase.from("plm_ai_messages").select("role,content,created_at").eq("conversation_id", c.id).order("created_at");
+      if (!alive) return;
+      const agent = String(c.title).startsWith(AGENT_PREFIX.rfp_writer) ? "rfp_writer" : "sourcing_expert";
+      setSelectedAgent(agent); setConvId(c.id);
+      setAiChat((msgs || []).map((m) => ({ role: m.role, content: m.content, ...(m.role === "assistant" ? { agent_name: AGENT_NAME[agent], agent_emoji: AGENT_PREFIX[agent].split(" ")[0] } : {}) })));
+    })();
+    return () => { alive = false; };
+  }, [program?.id]);
   const [findOpen, setFindOpen] = useState(false);
   const [findQ, setFindQ] = useState("");
   const [findMode, setFindMode] = useState("exact");
@@ -203,9 +221,12 @@ export default function PLMSourcingTab({ program }) {
     const r = await callAI("agent_chat", {
       agent: selectedAgent, program_id: program?.id,
       program: { name: program.name, description: program.description, category: program.category, target_markets_v2: program.target_markets_v2, target_gross_margin_pct: program.target_gross_margin_pct, target_unit_price: program.target_unit_price },
-      items, history: aiChat, user_message: msg,
+      items, history: aiChat, user_message: msg, conversation_id: convId || undefined,
     });
-    if (r?.reply) setAiChat([...hist, { role: "assistant", content: r.reply, agent_name: r.agent_name, agent_emoji: r.agent_emoji }]);
+    if (r?.conversation_id) setConvId(r.conversation_id);
+    if (r?.reply) setAiChat([...hist, { role: "assistant", content: r.reply, agent_name: r.agent_name, agent_emoji: r.agent_emoji, created: r.created_items || [] }]);
+    else setAiChat([...hist, { role: "assistant", content: "Sorry, that didn't go through. Your message is above; try sending it again.", agent_name: "Error" }]);
+    if ((r?.created_items || []).some((c) => c.type === "rfp")) load();
   };
 
   return (
@@ -374,7 +395,8 @@ export default function PLMSourcingTab({ program }) {
               <button onClick={() => setSelectedAgent("sourcing_expert")} style={{ flex: 1, padding: "7px 8px", fontSize: 10, fontWeight: 700, border: "1px solid " + (selectedAgent === "sourcing_expert" ? "#8b5cf6" : T.border), background: selectedAgent === "sourcing_expert" ? "#8b5cf6" : T.surface, color: selectedAgent === "sourcing_expert" ? "#fff" : T.text2, borderRadius: 5, cursor: "pointer", textAlign: "left" }}>🧭 Sourcing Expert</button>
               <button onClick={() => setSelectedAgent("rfp_writer")} style={{ flex: 1, padding: "7px 8px", fontSize: 10, fontWeight: 700, border: "1px solid " + (selectedAgent === "rfp_writer" ? "#8b5cf6" : T.border), background: selectedAgent === "rfp_writer" ? "#8b5cf6" : T.surface, color: selectedAgent === "rfp_writer" ? "#fff" : T.text2, borderRadius: 5, cursor: "pointer", textAlign: "left" }}>📝 RFP Writer</button>
             </div>
-            <div style={{ maxHeight: 240, overflow: "auto", marginBottom: 6 }}>
+            {aiChat.length > 0 && <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 6, fontSize: 10, color: T.text3 }}><span style={{ flex: 1 }}>Saved: it stays here and is also in the AI agent tab.</span><button onClick={() => { setAiChat([]); setConvId(null); }} style={{ background: "none", border: "1px solid " + T.border, borderRadius: 5, padding: "3px 8px", fontSize: 10, color: T.text2, cursor: "pointer" }}>New chat</button></div>}
+            <div style={{ maxHeight: "55vh", overflow: "auto", marginBottom: 6 }}>
               {aiChat.length === 0 && (
                 <div style={{ padding: 10, fontSize: 11, color: T.text3, fontStyle: "italic", lineHeight: 1.5, background: T.surface, borderRadius: 6 }}>
                   {selectedAgent === "sourcing_expert"
@@ -386,6 +408,7 @@ export default function PLMSourcingTab({ program }) {
                 <div key={i} style={{ marginBottom: 6, padding: 8, background: m.role === "user" ? T.accent + "15" : T.surface, borderRadius: 6, fontSize: 11, color: T.text2, lineHeight: 1.4, whiteSpace: m.role === "user" ? "pre-wrap" : "normal" }}>
                   {m.role === "assistant" && m.agent_emoji && <div style={{ fontSize: 9, fontWeight: 700, color: "#8b5cf6", marginBottom: 4, letterSpacing: 0.3 }}>{m.agent_emoji} {m.agent_name?.toUpperCase()}</div>}
                   {m.role === "assistant" ? <div className="plm-md-sm">{renderMarkdown(m.content)}</div> : m.content}
+                  {(m.created || []).map((c, j) => <div key={j} style={{ marginTop: 6, fontSize: 10.5, fontWeight: 700, color: "#16a34a" }}>✓ {c.result?.message || c.name}</div>)}
                 </div>
               ))}
               {aiBusy && <div style={{ padding: 8, fontSize: 11, color: T.text3, fontStyle: "italic" }}>{selectedAgent === "sourcing_expert" ? "Sourcing Expert is researching on the web (can take a minute or two)…" : "RFP Writer is working…"}</div>}
