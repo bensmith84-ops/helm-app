@@ -72,11 +72,18 @@ export default function PLMSourcingTab({ program }) {
     setLoading(true);
     const [{ data: it }, { data: rf }] = await Promise.all([
       supabase.from("plm_sourcing").select("*").eq("program_id", program.id).order("created_at"),
-      supabase.from("plm_rfps").select("*, plm_rfp_items(count), plm_rfp_providers(count)").eq("program_id", program.id).order("created_at", { ascending: false }),
+      // Plain select: the embedded counts (plm_rfp_items(count) …) are ambiguous on this database
+      // (more than one link between the tables), which failed the whole query and hid every RFP.
+      supabase.from("plm_rfps").select("*").eq("program_id", program.id).order("created_at", { ascending: false }),
     ]);
     setItems(it || []);
-    setRfps(rf || []);
     const ids = (rf || []).map(r => r.id);
+    const [{ data: ri }, { data: rp }] = ids.length ? await Promise.all([
+      supabase.from("plm_rfp_items").select("rfp_id").in("rfp_id", ids),
+      supabase.from("plm_rfp_providers").select("rfp_id").in("rfp_id", ids),
+    ]) : [{ data: [] }, { data: [] }];
+    const n = (rows, id) => (rows || []).filter((x) => x.rfp_id === id).length;
+    setRfps((rf || []).map((r) => ({ ...r, plm_rfp_items: [{ count: n(ri, r.id) }], plm_rfp_providers: [{ count: n(rp, r.id) }] })));
     if (ids.length) {
       const { data: portals } = await supabase.from("rfp_portal_content").select("plm_rfp_id,rfp_code,title,rfp_type,status").in("plm_rfp_id", ids);
       setPortalMap(Object.fromEntries((portals || []).map(p => [p.plm_rfp_id, p])));
