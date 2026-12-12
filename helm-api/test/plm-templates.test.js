@@ -9,7 +9,7 @@ test('new product from ideation gets every stage and the full checklist', () => 
   assert.deepStrictEqual(sections.map((s) => s.key), T.STAGE_KEYS);
   assert.strictEqual(tasks.length, T.TASKS.length);
   const launchReady = tasks.filter((t) => t.stage === 'launch_ready').map((t) => t.due_date);
-  assert.ok(launchReady.every((d) => d === '2027-12-01'));
+  assert.ok(launchReady.every((d) => d === '2027-11-24')); // a week before launch
   assert.ok(tasks.find((t) => t.title.includes('go / no-go')).metadata.is_milestone);
 });
 
@@ -51,4 +51,15 @@ test('event and gate suggestions carry a stable reference', () => {
   assert.strictEqual(ev[1].priority, 'urgent'); assert.strictEqual(ev[1].role, 'packaging');
   const g = T.gateSuggestions(program, [{ item: 'No stability data', next_action: 'Start 12-week stability', severity: 'critical' }, {}], 'g1');
   assert.strictEqual(g.length, 1); assert.strictEqual(g[0].title, 'Start 12-week stability'); assert.strictEqual(g[0].source_ref, 'gate:g1:start-12-week-stability');
+});
+
+test('the plan finishes before launch whenever every stage can get a day', () => {
+  const t = new Date('2026-12-12T00:00:00Z');
+  const due = T.stageDue({ fromStage: 'ideation', launchDate: '2027-02-01', today: t });
+  assert.ok(Object.entries(due).filter(([k]) => k !== 'launched').every(([, d]) => d < '2027-02-01'));
+  assert.strictEqual(due.meta.fits, true); assert.strictEqual(due.meta.compressed, true);
+  const order = T.STAGE_KEYS.slice(0, 9).map((k) => due[k]);
+  assert.deepStrictEqual(order, [...order].sort());
+  const tooClose = T.stageDue({ fromStage: 'ideation', launchDate: '2026-12-15', today: t });
+  assert.strictEqual(tooClose.meta.fits, false);
 });
