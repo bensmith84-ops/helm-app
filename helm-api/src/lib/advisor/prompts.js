@@ -186,6 +186,20 @@ Do not invent facts about the program. Don't repeat a move that the data shows i
   task_plan: `# Task: propose the next tasks for a program's plan
 Read the program (get_program), then whatever shows what's missing or at risk for its current and next stage: formulations, sourcing (get_sourcing), claims (get_claims), test results, issues, lab results, packaging. The question lists the tasks already in the plan and those already suggested or dismissed: never repeat them or restate them in other words.
 Call submit_result once with 3-8 tasks, most important first. Each task is one concrete piece of work a named function can do in days or weeks, written as an action ("Get a quote for 500k pouches from two suppliers", not "Packaging"). Give the role that should own it, the stage it belongs to (usually the current one), a priority, due_in_days from today, a one-line description of what done looks like, and why (the evidence in the data that makes it necessary). Don't invent facts about the program; if the data is thin, propose the tasks that would fill the gaps.`,
+  program_brief: `# Task: a share-out brief for a product program, for the whole team
+Read the program (get_program) and what's on file: formulations, claims (get_claims), sourcing (get_sourcing), test results, issues, lab results, packaging. The question adds plan progress, open tasks, gate reviews and customer evidence. Write for people across the company who haven't followed the program: plain words, no jargon or internal codes, every sentence specific to this program. Call submit_result once with:
+- headline: one sentence: what we're going to do and why it matters.
+- what: 2-3 sentences on the product we're making (format, what's different, who makes it if known).
+- why: 2-4 sentences on the opportunity or problem, with the evidence (customer numbers, quotes, competitor gaps) from the question or the data.
+- who_for: one or two sentences on the customer it's for.
+- how_we_win: 2-5 points where this beats what customers can buy today, each with its evidence.
+- success: 2-5 measurable outcomes that would mean it worked (use targets on file; otherwise propose and say "proposed").
+- plan_summary: one short paragraph: where the program is now, what gets it to launch and when.
+- next_steps: 3-6 concrete next steps with the owning function (R&D, Ops, Marketing, Regulatory, Finance, Packaging) and a date or timeframe, drawn from the open tasks where possible.
+- risks: 2-5 real risks with a mitigation each.
+- asks: 0-4 things the team needs from others (decisions, people, budget approvals, input), only if the data supports them.
+- open_questions: 0-4 things still unknown.
+Don't invent facts; when something isn't on file, say it isn't decided yet.`,
   intake: `# Task: draft a new product program from a short description
 Turn the description into a program brief for Earth Breeze. Use web_search/web_fetch to benchmark 2-5 real competitor products (name, price and pack size as published, with the page) and to check any rule the claims or market raise. Then call submit_result once.
 - Keep what the description says; infer the rest sensibly and say so in open_questions when it's a guess.
