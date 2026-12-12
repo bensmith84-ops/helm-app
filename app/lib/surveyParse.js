@@ -25,24 +25,58 @@ const str = (v) => (v == null ? "" : String(v).trim());
 const isBlank = (v) => v == null || (typeof v === "string" && !v.trim());
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
-// 1–5 for the usual agreement scales; null when a label isn't on one.
+// 1–5 for the usual agreement scales; null when a label isn't on one. Tolerant of the
+// misspellings surveys ship with ("Disatisfied", "Very unliekly").
+const DIS = "dis+s?atisf\\w*|disappoint\\w*"; const UNL = "unli\\w*ly";
 const LIKERT = [
-  [/^(very|extremely) (dis(satisfied|appointed)|unlike?ly|unliekly|poor|bad)|^much worse|^strongly disagree|^definitely (not|would not)/i, 1],
-  [/^(dis(satisfied|appointed)|unlike?ly|poor|somewhat (dissatisfied|unlikely))|^worse$|^disagree|^probably not/i, 2],
+  [new RegExp(`^(very|extremely) (${DIS}|${UNL}|poor|bad)|^much worse|^strongly disagree|^definitely (not|would not)`, "i"), 1],
+  [new RegExp(`^(${DIS}|${UNL}|poor|somewhat (${DIS}|${UNL}))|^not (very )?(satisf\\w*|likely)|^worse$|^disagree|^probably not`, "i"), 2],
   [/^(neutral|neither|about the same|ok(ay)?|average|unsure|not sure|maybe)/i, 3],
-  [/^(satisfied|likely|good|somewhat (satisfied|likely)|better|agree|probably( would)?$)/i, 4],
-  [/^((very|extremely) (satisfied|likely|good)|excellent|much better|strongly agree|definitely( would)?$)/i, 5],
+  [/^(satisf\w*|likely|good|somewhat (satisf\w*|likely)|better|agree|probably( would)?$)/i, 4],
+  [/^((very|extremely) (satisf\w*|likely|good)|excellent|much better|strongly agree|definitely( would)?$)/i, 5],
 ];
 export const likert = (label) => { const l = str(label); for (const [re, v] of LIKERT) if (re.test(l)) return v; return null; };
+// Answers that aren't an opinion, left out of the base ("N/A", "Haven't used it yet").
+const NOT_AN_ANSWER = /^(n\/?a|not applicable|does ?n[o']t apply|have ?n[o']t (used|tried)|did ?n[o']t (use|try)|not (used|tried)|prefer not|don'?t know|no opinion)/i;
 
+// Top-2 / bottom-2 shares out of everyone who gave an opinion. A label we can't place on
+// the scale still counts in the base (so a misspelt "Disatisfied" can't inflate the
+// top-2 share) and is listed in `unscored`.
 function scaleStats(options) {
   const scored = options.map((o) => ({ ...o, v: likert(o.label) })).filter((o) => o.v != null);
   if (scored.length < 3) return {};
-  const n = scored.reduce((a, o) => a + o.count, 0);
-  if (!n) return {};
+  const base = options.filter((o) => !NOT_AN_ANSWER.test(str(o.label)));
+  const n = base.reduce((a, o) => a + (o.count || 0), 0); const ns = scored.reduce((a, o) => a + o.count, 0);
+  if (!n || !ns) return {};
   const top2 = scored.filter((o) => o.v >= 4).reduce((a, o) => a + o.count, 0);
   const bot2 = scored.filter((o) => o.v <= 2).reduce((a, o) => a + o.count, 0);
-  return { mean: Math.round((scored.reduce((a, o) => a + o.v * o.count, 0) / n) * 100) / 100, top2: pct(top2, n), bottom2: pct(bot2, n) };
+  const unscored = base.filter((o) => likert(o.label) == null && o.count).map((o) => o.label);
+  return { mean: Math.round((scored.reduce((a, o) => a + o.v * o.count, 0) / ns) * 100) / 100, top2: pct(top2, n), bottom2: pct(bot2, n), ...(unscored.length ? { unscored } : {}) };
+}
+
+// Headline figures from the questions (overall satisfaction, repurchase, NPS, vs previous).
+function headlineOf(questions) {
+  const find = (re, types) => questions.find((q) => re.test(q.q) && (!types || types.includes(q.type)));
+  const sat = find(/overall.*satisf|how satisfied/i, ["single"]); const rep = find(/re-?purchase|buy (it )?again|order again/i, ["single"]); const rec = find(/recommend/i, ["nps"]);
+  const cmp = find(/compared (to|with)|versus|vs\.? (the|your)/i, ["single"]);
+  const better = cmp ? cmp.options.filter((o) => (likert(o.label) || 0) >= 4).reduce((a, o) => a + o.count, 0) : null;
+  const worse = cmp ? cmp.options.filter((o) => { const v = likert(o.label); return v != null && v <= 2; }).reduce((a, o) => a + o.count, 0) : null;
+  return {
+    satisfied: sat?.top2 ?? null, repurchase: rep?.top2 ?? null, nps: rec?.nps ?? null, nps_n: rec?.answered ?? null,
+    better_than_previous: cmp ? pct(better, cmp.answered) : null, worse_than_previous: cmp ? pct(worse, cmp.answered) : null,
+  };
+}
+
+// Re-score a stored survey summary with the current rules (it keeps every option's count).
+export function rescoreSurvey(s) {
+  if (!s || !Array.isArray(s.questions)) return s;
+  const strip = (o) => { const { mean, top2, bottom2, unscored, ...rest } = o; return rest; }; // eslint-disable-line no-unused-vars
+  const questions = s.questions.map((q) => {
+    if (q.type === "single" && Array.isArray(q.options)) return { ...strip(q), ...scaleStats(q.options) };
+    if (q.type === "matrix" && Array.isArray(q.rows)) return { ...q, rows: q.rows.map((r) => (r.yes != null ? r : { ...strip(r), ...scaleStats(r.options || []) })) };
+    return q;
+  });
+  return { ...s, questions, headline: { ...(s.headline || {}), ...headlineOf(questions) } };
 }
 
 // grid: array of rows (arrays of cell values) from the export's first sheet.
@@ -144,20 +178,12 @@ export function parseSurveyGrid(grid, { fileName = "" } = {}) {
     if (out.length && out.length < q.options.length) q.screened_out = out.map((x) => scrub(x).slice(0, 160));
   });
 
-  const find = (re, types) => questions.find((q) => re.test(q.q) && (!types || types.includes(q.type)));
-  const sat = find(/overall.*satisf|how satisfied/i, ["single"]); const rep = find(/re-?purchase|buy (it )?again|order again/i, ["single"]); const rec = find(/recommend/i, ["nps"]);
-  const cmp = find(/compared (to|with)|versus|vs\.? (the|your)/i, ["single"]);
-  const better = cmp ? cmp.options.filter((o) => (likert(o.label) || 0) >= 4).reduce((a, o) => a + o.count, 0) : null;
-  const worse = cmp ? cmp.options.filter((o) => { const v = likert(o.label); return v != null && v <= 2; }).reduce((a, o) => a + o.count, 0) : null;
   const title = fileName.replace(/\.(xlsx|xls|csv)$/i, "").replace(/[_-]+/g, " ").replace(/^\w{8} /, "").trim();
   return {
     source: two ? "surveymonkey" : "export", title: title.slice(0, 140) || "Customer survey", file: fileName.slice(0, 200),
     fielded_from: dates.length ? day(new Date(Math.min(...dates))) : null, fielded_to: dates.length ? day(new Date(Math.max(...dates))) : null,
     respondents: body.length, excluded_low_quality: body.length - keep.length, qualified: keep.length, completed,
-    headline: {
-      satisfied: sat?.top2 ?? null, repurchase: rep?.top2 ?? null, nps: rec?.nps ?? null, nps_n: rec?.answered ?? null,
-      better_than_previous: cmp ? pct(better, cmp.answered) : null, worse_than_previous: cmp ? pct(worse, cmp.answered) : null,
-    },
+    headline: headlineOf(questions),
     questions: questions.slice(0, 80),
   };
 }

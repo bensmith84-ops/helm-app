@@ -12,6 +12,7 @@ import { buildProductReportHtml, buildCategoryReportHtml, openProductReport } fr
 import { Icon, Chip, Modal, Seg } from "./work/ui";
 import { LabProductPanel } from "./PLMLab";
 import { SurveyPanel, SurveyCompare, SurveyButton, SurveyChip, SV_CSS } from "./PLMSurveys";
+import { rescoreSurvey } from "../lib/surveyParse";
 
 export const REVIEW_CATS = [
   ["laundry_sheets", "Laundry sheets"], ["laundry_detergent", "Laundry detergent"], ["dish_tabs", "Dish tabs"], ["stain_remover", "Stain remover"],
@@ -139,7 +140,16 @@ function useReviewData(orgId) {
         supabase.from("plm_agent_runs").select("id,kind,status,title,input,result,error,created_at,finished_at").eq("org_id", orgId).like("kind", "review_%").order("created_at", { ascending: false }).limit(60),
       ]);
       if (!alive) return;
-      setProducts(p.error ? [] : p.data || []); setStats(Object.fromEntries((st.data || []).map((x) => [x.product_id, x]))); setRuns(r.data || []);
+      // Surveys are summarised once at import; re-score them with the current rules and
+      // save any that change (e.g. a misspelt "Disatisfied" that used to drop out of the base).
+      const prods = (p.error ? [] : p.data || []).map((x) => {
+        if (!(x.surveys || []).length) return x;
+        const re = x.surveys.map(rescoreSurvey);
+        if (JSON.stringify(re) === JSON.stringify(x.surveys)) return x;
+        supabase.from("plm_review_products").update({ surveys: re }).eq("id", x.id).then(() => null, () => null);
+        return { ...x, surveys: re };
+      });
+      setProducts(prods); setStats(Object.fromEntries((st.data || []).map((x) => [x.product_id, x]))); setRuns(r.data || []);
     })();
     return () => { alive = false; };
   }, [orgId, tick]);
