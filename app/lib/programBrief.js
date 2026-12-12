@@ -99,22 +99,22 @@ ul{margin:0;padding-left:14pt}li{margin-bottom:3pt}
 table{width:100%;border-collapse:collapse;font-size:8.7pt}
 th{text-align:left;font-size:7.3pt;letter-spacing:.06em;text-transform:uppercase;color:#6b7180;font-weight:600;padding:4pt 6pt;border-bottom:1px solid #c9ccd3;vertical-align:bottom}
 td{padding:5pt 6pt;border-bottom:1px solid #eef0f3;vertical-align:top}tr{break-inside:avoid}
-tr.cur td{background:#f0f7f6}tr.cur td:first-child{box-shadow:inset 3pt 0 0 #0f766e}
+tr.cur td{background:#f0f7f6}tr.launch td{border-top:1.5px solid #16181d;border-bottom:1.5px solid #16181d}tr.cur td:first-child{box-shadow:inset 3pt 0 0 #0f766e}
 .prog{display:inline-block;width:52pt;height:4pt;background:#eef0f3;border-radius:2pt;vertical-align:middle;margin-right:6pt;overflow:hidden}.prog i{display:block;height:100%;background:#0f766e}
 .small{font-size:8pt;color:#6b7180}
-.pill{display:inline-block;border:1px solid #d5d8de;border-radius:9pt;padding:0 6pt;font-size:7.8pt;color:#4b5160;text-transform:capitalize;white-space:nowrap}
+.pill{display:inline-block;border:1px solid #d5d8de;border-radius:9pt;padding:0 6pt;font-size:7.8pt;color:#4b5160;white-space:nowrap}
 .pill.good{border-color:#15803d;color:#15803d}.pill.bad{border-color:#b91c1c;color:#b91c1c}
 .card{border:1px solid #e3e5ea;border-radius:6pt;padding:8pt 10pt;margin-bottom:8pt;break-inside:avoid}.card b{display:block;margin-bottom:2pt}
 .note{font-size:8.6pt;color:#2b2f38;background:#fdf6e7;border:1px solid #f1e1b8;border-radius:5pt;padding:7pt 10pt;margin:0 0 10pt}
 .toc{display:flex;flex-wrap:wrap;gap:4pt 14pt;font-size:8.5pt;color:#4b5160;margin:14pt 0 0;padding-top:8pt;border-top:1px solid #e3e5ea}.toc a{color:#4b5160;text-decoration:none}
-.keep{break-inside:avoid}
+.keep{break-inside:avoid}[contenteditable]:focus{outline:none}
 .toolbar{position:sticky;top:0;background:#16181d;color:#fff;padding:8px 16px;display:flex;gap:12px;align-items:center;font:13px Inter,Arial,sans-serif;margin:-8px -8px 16px;z-index:2}
 .toolbar button{background:#fff;color:#16181d;border:none;border-radius:6px;padding:6px 12px;font:600 13px Inter,Arial,sans-serif;cursor:pointer}
 @media screen{body{padding:8px;background:#e9ebef}.page{background:#fff;padding:16mm 15mm;box-shadow:0 2px 14px rgba(0,0,0,.12);margin:0 auto 24px}}
 @media print{.toolbar{display:none}a{color:inherit}}
 </style></head><body>
-<div class="toolbar"><span style="flex:1">Program brief · choose <b>Save as PDF</b> as the destination in the print dialog</span><button onclick="window.print()">Save as PDF</button></div>
-<div class="page">
+<div class="toolbar"><span style="flex:1">Program brief · click any text to tweak it before saving (lasting edits go in Helm's brief editor) · choose <b>Save as PDF</b> in the print dialog</span><button onclick="window.print()">Save as PDF</button></div>
+<div class="page" contenteditable="true" spellcheck="false">
   <div class="bar-top"><b>${esc(p.brand || "Earth Breeze")}</b><span>Program brief · ${esc(long(new Date()))}</span></div>
   <div class="eyebrow">New program${p.category ? ` · ${esc(cap(p.category))}` : ""}${p.code ? ` · ${esc(p.code)}` : ""}</div>
   <h1>${esc(p.name)}</h1>
@@ -134,9 +134,16 @@ tr.cur td{background:#f0f7f6}tr.cur td:first-child{box-shadow:inset 3pt 0 0 #0f7
 
   <h2 id="plan">The plan<span>${live.length ? `stage checklist in Projects · ${doneN}/${live.length} done` : "no stage checklist yet"}</span></h2>
   ${b.plan_summary ? `<p class="lead">${esc(b.plan_summary)}</p>` : ""}
-  ${live.length ? `<table><thead><tr><th style="width:22%">Stage</th><th style="width:30%">Progress</th><th>Finish by</th><th>Status</th></tr></thead><tbody>
-  ${plan.filter((s) => s.total || s.i === si).map((s) => `<tr class="${s.i === si ? "cur" : ""}"><td><b>${esc(s.l)}</b></td><td><span class="prog"><i style="width:${s.total ? Math.round((s.done / s.total) * 100) : 0}%"></i></span>${s.done}/${s.total}${s.late ? ` <span class="bad small">${s.late} late</span>` : ""}</td><td>${s.by ? esc(fmt(s.by)) : "–"}</td><td>${s.i < si ? '<span class="pill good">Passed gate</span>' : s.i === si ? '<span class="pill">Current</span>' : s.total && s.done === s.total ? '<span class="pill good">Done early</span>' : '<span class="small">Upcoming</span>'}</td></tr>`).join("")}
-  ${p.target_launch_date ? `<tr><td><b>Launch</b></td><td></td><td><b>${esc(fmt(p.target_launch_date))}</b></td><td>${launchPassed ? '<span class="pill bad">Date passed</span>' : '<span class="small">Target</span>'}</td></tr>` : ""}
+  ${live.length ? `${(() => {
+    const L = p.target_launch_date ? ymd(p.target_launch_date) : null;
+    const rows = plan.filter((s) => s.total || s.i === si);
+    const after = L ? rows.filter((s) => s.by && s.by >= L && s.done < s.total) : [];
+    const row = (s) => `<tr class="${s.i === si ? "cur" : ""}"><td><b>${esc(s.l)}</b></td><td><span class="prog"><i style="width:${s.total ? Math.round((s.done / s.total) * 100) : 0}%"></i></span>${s.done}/${s.total}${s.late ? ` <span class="bad small">${s.late} late</span>` : ""}</td><td class="${after.includes(s) ? "bad" : ""}">${s.by ? esc(fmt(s.by)) : "–"}</td><td>${after.includes(s) ? '<span class="pill bad">After launch</span>' : s.i < si ? '<span class="pill good">Passed gate</span>' : s.i === si ? '<span class="pill">Current</span>' : s.total && s.done === s.total ? '<span class="pill good">Done early</span>' : '<span class="small">Upcoming</span>'}</td></tr>`;
+    const launchRow = L ? `<tr class="launch"><td><b>Launch</b></td><td></td><td><b>${esc(fmt(L))}</b></td><td>${launchPassed ? '<span class="pill bad">Date passed</span>' : after.length ? '<span class="pill bad">Before the plan ends</span>' : '<span class="small">Target</span>'}</td></tr>` : "";
+    const cut = L ? rows.findIndex((s) => s.by && s.by >= L) : -1;
+    const body = cut < 0 ? rows.map(row).join("") + launchRow : rows.slice(0, cut).map(row).join("") + launchRow + rows.slice(cut).map(row).join("");
+    return (after.length ? `<p class="note"><b>The plan doesn't fit the launch date.</b> ${after.length} stage${after.length === 1 ? "" : "s"} (${after.map((s) => esc(s.l)).join(", ")}) finish${after.length === 1 ? "es" : ""} on or after the ${esc(fmt(L))} launch. Fit the plan before launch or move the launch date in the program's Tasks tab.</p>` : "") + `<table><thead><tr><th style="width:22%">Stage</th><th style="width:30%">Progress</th><th>Finish by</th><th>Status</th></tr></thead><tbody>${body}`;
+  })()}
   </tbody></table>` : `<p class="note">This program has no stage checklist yet. Open its Tasks tab to create the plan, then export the brief again.</p>`}
 
   <h2 id="next">What's next</h2>
@@ -167,6 +174,5 @@ tr.cur td{background:#f0f7f6}tr.cur td:first-child{box-shadow:inset 3pt 0 0 #0f7
 
   <p class="small" style="margin-top:22pt;border-top:1px solid #e3e5ea;padding-top:8pt">Generated from Helm (PLM → ${esc(p.name)}) on ${esc(long(new Date()))}. The facts, plan, people and product status come from Helm; the summary, how we win, next steps, risks and asks were written by AI from the program's data${briefAt ? ` on ${esc(fmt(briefAt))}` : ""} and should be checked by the program lead. Internal.</p>
 </div>
-<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),500));</script>
 </body></html>`;
 }

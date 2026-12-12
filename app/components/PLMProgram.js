@@ -16,6 +16,7 @@ import PLMTasks, { useStageTasks, StageTasksCard } from "./PLMTasks";
 import { ProgramReviewsTab } from "./PLMReviews";
 import ChannelModel, { CM_CSS } from "./PLMChannelModel";
 import { buildProgramBriefHtml } from "../lib/programBrief";
+import ProgramBriefModal from "./PLMBrief";
 import { openProductReport } from "../lib/productReport";
 
 // ───────────────────────── constants ─────────────────────────
@@ -872,37 +873,31 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
   const [flow, setFlow] = useState(null);
   const openFlow = useCallback((kind, brief) => setFlow({ kind, brief, at: Date.now() }), []);
   const formula = useMemo(() => (d ? formulaStats(d, currentFormula(d.forms)) : null), [d]);
-  // Program brief: a share-out for the team (summary written by AI, cached; shift-click rewrites it).
-  const [briefErr, setBriefErr] = useState(null);
-  const shareBrief = (rewrite) => {
+  // Program brief: a share-out for the team. The editor holds the AI-drafted, team-edited
+  // narrative; the export adds the live plan, people and product status from Helm.
+  const [briefErr, setBriefErr] = useState(null); const [briefOpen, setBriefOpen] = useState(false);
+  const exportBrief = (brief, briefAt) => {
     setBriefErr(null);
     const r = openProductReport(async (status) => {
       if (!d) throw new Error("The program is still loading. Try again in a moment.");
-      const { data: last } = await supabase.from("plm_agent_runs").select("result,finished_at").eq("program_id", program.id).eq("kind", "program_brief").eq("status", "done").order("created_at", { ascending: false }).limit(1);
-      let brief = last?.[0]?.result || null; let briefAt = last?.[0]?.finished_at || null;
-      const stale = !briefAt || (program.updated_at && briefAt < program.updated_at) || Date.now() - new Date(briefAt) > 3 * 864e5;
-      if (rewrite || stale) {
-        status("Writing the summary from the program's data. This takes about a minute; keep this tab open.");
-        const out = await callWork({ action: "brief", program_id: program.id });
-        if (!out.success) throw new Error(out.error || "The summary didn't finish.");
-        brief = out.result; briefAt = out.finished_at;
-      }
       status("Gathering the plan, team and product status…");
       const pids = d.projects.map((x) => x.id);
-      const [sec, own, links, cardsOwn, sent] = await Promise.all([
+      const [sec, own, links, cardsOwn, sent, tk] = await Promise.all([
         pids.length ? supabase.from("sections").select("id,name,project_id").in("project_id", pids) : { data: [] },
         supabase.from("plm_role_owners").select("role,user_id").eq("org_id", orgId),
         supabase.from("plm_program_review_links").select("product_id").eq("program_id", program.id),
         supabase.from("plm_review_products").select("id,name,brand,is_ours,insights,published_rating").eq("program_id", program.id),
         supabase.from("plm_agent_runs").select("title,result").eq("program_id", program.id).eq("kind", "review_insight").order("created_at", { ascending: false }).limit(8),
+        pids.length ? supabase.from("tasks").select("*").in("project_id", pids).is("parent_task_id", null).is("deleted_at", null) : { data: [] },
       ]);
+      const liveTasks = tk.data || d.tasks;
       const linkIds = (links.data || []).map((l) => l.product_id).filter((id) => !(cardsOwn.data || []).some((c) => c.id === id));
       const { data: cardsLinked } = linkIds.length ? await supabase.from("plm_review_products").select("id,name,brand,is_ours,insights,published_rating").in("id", linkIds) : { data: [] };
       const ownerIds = (own.data || []).map((o) => o.user_id);
-      const ids = [...new Set([...d.tasks.map((t) => t.assignee_id), ...ownerIds].filter(Boolean))];
+      const ids = [...new Set([...liveTasks.map((t) => t.assignee_id), ...ownerIds].filter(Boolean))];
       const { data: profs } = ids.length ? await supabase.from("profiles").select("id,display_name,email").in("id", ids) : { data: [] };
       const fm = currentFormula(d.forms);
-      return buildProgramBriefHtml({ program, brief, briefAt, tasks: d.tasks, sections: sec.data || [], people: Object.fromEntries((profs || []).map((x) => [x.id, x])), owners: Object.fromEntries((own.data || []).map((o) => [o.role, o.user_id])),
+      return buildProgramBriefHtml({ program, brief, briefAt, tasks: liveTasks, sections: sec.data || [], people: Object.fromEntries((profs || []).map((x) => [x.id, x])), owners: Object.fromEntries((own.data || []).map((o) => [o.role, o.user_id])),
         formula: fm ? { name: fm.name, version: fm.version, status: fm.status, items: d.items.filter((i) => i.formulation_id === fm.id).length } : null,
         claims: d.claims, sourcing: d.sourcing, rfps: d.rfps, tests: d.tests, issues: d.issues, cards: [...(cardsOwn.data || []), ...(cardsLinked || [])].filter((c) => c.insights), opps: sent.data || [] });
     });
@@ -926,7 +921,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
     if (tab === "claims") return sv === "evidence" ? legacyView(L.ClaimsSubstantiationTab && <L.ClaimsSubstantiationTab program={program} onUpdate={onUpdate} />) : sv === "regulatory" ? legacyView(L.RegClaimsTab && <L.RegClaimsTab programId={program.id} />) : sv === "tests" ? legacyView(L.TestResultsTab && <L.TestResultsTab programId={program.id} />) : <ClaimsTab program={program} d={d} ask={ask} setView={setSv} />;
     if (tab === "lab") return <LabProgramTab program={program} />;
     if (tab === "packaging") return <PLMPackaging programId={program.id} embedded />;
-    if (tab === "tasks") return <PLMTasks program={program} navigateTo={navigateTo} navigateToProject={navigateToProject} onCounts={setOpenTasks} />;
+    if (tab === "tasks") return <PLMTasks program={program} navigateTo={navigateTo} navigateToProject={navigateToProject} onCounts={setOpenTasks} onProgramChange={onUpdate} />;
     if (tab === "reviews") return <ProgramReviewsTab program={program} />;
     if (tab === "pricing") return <PricingTab program={program} d={d} ask={ask} onUpdate={onUpdate} formula={formula} />;
     if (tab === "timeline") return sv === "projects" ? legacyView(L.LinkedWorkTab && <L.LinkedWorkTab programId={program.id} navigateTo={navigateTo} navigateToProject={navigateToProject} />) : <TimelineTab program={program} d={d} ask={ask} navigateToProject={navigateToProject} setView={setSv} />;
@@ -951,7 +946,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
             {["critical", "high", "medium", "low"].map((x) => <option key={x} value={x}>{cap(x)} priority</option>)}</select>{program.program_type && <span style={{ fontSize: 12, color: "var(--ink3)" }}>{cap(program.program_type)}</span>}</div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", alignSelf: "flex-start", position: "relative" }}>
-          <button className="hw-btn" disabled={!d} title="A share-out of this program for the team: what we're doing and why, the plan, who's involved, what's next and the risks. Opens ready to save as PDF. Shift-click to rewrite the summary." onClick={(e) => shareBrief(e.shiftKey)}><Icon name="note" size={15} />Share brief</button>
+          <button className="hw-btn" disabled={!d} title="A share-out of this program for the team: what we're doing and why, the plan, who's involved, what's next and the risks. Edit it, then export as PDF." onClick={() => setBriefOpen(true)}><Icon name="note" size={15} />Share brief</button>
           <button className="hw-btn primary" onClick={() => setDrawer({ at: Date.now() })}><Icon name="spark" size={15} />Ask AI</button>
           <button className="hw-icb" onClick={() => setMenu((v) => !v)} title="More"><Icon name="more" /></button>
           {menu && <div className="hw-pop" style={{ position: "absolute", right: 0, top: 40, width: 220, zIndex: 20 }} onMouseLeave={() => setMenu(false)}>
@@ -968,6 +963,7 @@ export default function ProgramWorkspace({ program, onBack, onUpdate, onDelete, 
     {briefErr && <div style={{ padding: "8px 28px", color: "var(--coral)", fontSize: 13 }}>{briefErr}</div>}
     <div className="pv-body">{body()}</div>
     <AgentDrawer program={program} open={drawer} onClose={() => setDrawer(null)} />
+    {briefOpen && <ProgramBriefModal program={program} onClose={() => setBriefOpen(false)} onExport={exportBrief} />}
     {flow && d && <GuidedFlow key={flow.at} program={program} formula={formula} kind={flow.kind} initialBrief={flow.brief} onClose={() => setFlow(null)} onDone={reload} go={go} />}
   </div>;
 }

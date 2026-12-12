@@ -10,6 +10,7 @@
 //   accept         { ids, edits? }                 -> turn suggestions into tasks in the program's project
 //   dismiss        { ids }
 //   add_task       { program_id, title, role?, stage?, priority?, due_date?, assignee_id?, description?, source? }
+//   replan         { program_id, mode: fit|move_launch } -> fit open checklist dates before launch, or move launch after the plan
 //   brief          { program_id }                  -> AI share-out summary of the program (saved as a program_brief run)
 const T = require('../lib/plm-templates');
 const { runAdvisor, resolveUserDb, makeClient } = require('../lib/advisor/engine');
@@ -114,7 +115,7 @@ async function createTask(db, who, program, t, cache) {
   });
 }
 
-const ACTIONS = ['ensure_project', 'backfill', 'scan', 'gate', 'suggest_ai', 'accept', 'dismiss', 'add_task', 'brief'];
+const ACTIONS = ['ensure_project', 'backfill', 'scan', 'gate', 'suggest_ai', 'accept', 'dismiss', 'add_task', 'brief', 'replan'];
 
 module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, fetchImpl = fetch } = {}) {
   const verifyFb = verifyFirebase || ((t) => require('firebase-admin').auth().verifyIdToken(t));
@@ -186,6 +187,37 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
       if (action === 'gate') {
         const n = await saveSuggestions(db, who, program, T.gateSuggestions(program, body.blockers || [], body.gate_id));
         return res.json({ success: true, added: n });
+      }
+
+      if (action === 'replan') {
+        const [proj] = await linkedProjects(db, program.id);
+        if (!proj) return res.json({ success: false, error: 'This program has no plan yet.' });
+        const [secs, tasks] = await Promise.all([
+          db.get(`/sections?project_id=eq.${enc(proj.id)}&select=id,name`),
+          db.get(`/tasks?project_id=eq.${enc(proj.id)}&deleted_at=is.null&parent_task_id=is.null&status=not.in.(done,cancelled)&select=id,due_date,section_id,metadata`),
+        ]);
+        const byLabel = Object.fromEntries(T.STAGES.map(([k, l]) => [l.toLowerCase(), k]));
+        const stageOf = (t) => byLabel[String((secs || []).find((x) => x.id === t.section_id)?.name || '').trim().toLowerCase()] || t.metadata?.plm_stage || null;
+        if (body.mode === 'move_launch') {
+          const last = (tasks || []).map((t) => String(t.due_date || '').slice(0, 10)).filter(Boolean).sort().pop();
+          if (!last) return res.json({ success: false, error: 'No dated tasks to plan from.' });
+          const d = new Date(last + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 7);
+          const target = d.toISOString().slice(0, 10);
+          await db.update('plm_programs', `id=eq.${enc(program.id)}`, { target_launch_date: target, updated_at: new Date().toISOString() });
+          return res.json({ success: true, target_launch_date: target });
+        }
+        const due = T.stageDue({ fromStage: program.current_stage || 'ideation', launchDate: program.target_launch_date });
+        if (!due.meta.fits) return res.json({ success: false, error: program.target_launch_date ? 'The launch date is too close to fit every remaining stage. Move the launch date instead.' : 'Set a target launch date first.' });
+        const cur = Math.max(0, T.STAGE_KEYS.indexOf(program.current_stage || 'ideation'));
+        let n = 0;
+        for (const t of tasks || []) {
+          if (!t.metadata?.plm_template) continue; // leave dates people or Copilot set
+          const st = stageOf(t); const i = T.STAGE_KEYS.indexOf(st);
+          const want = i >= cur ? due[st] : due[T.STAGE_KEYS[cur]];
+          if (!want || String(t.due_date || '').slice(0, 10) === want) continue;
+          await db.update('tasks', `id=eq.${enc(t.id)}`, { due_date: want }); n++;
+        }
+        return res.json({ success: true, updated: n, compressed: due.meta.compressed, days: due.meta.days, typical: due.meta.typical });
       }
 
       if (action === 'brief') {

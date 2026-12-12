@@ -65,17 +65,26 @@ const TYPE_FROM = { packaging_change: 'development', cost_reduction: 'feasibilit
 const ymd = (d) => d.toISOString().slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d); x.setUTCDate(x.getUTCDate() + n); return x; };
 
-// Due date for each remaining stage: the time to launch split by stage weight.
+// Due date for each remaining stage: the time to launch split by stage weight, with
+// Launch Ready finishing a few days before launch. Only when launch is too close to give
+// every stage at least a day (or is missing or past) does the plan run on its own
+// typical pace (2 weeks a stage, or 6 months without a date); the result says so.
+const TYPICAL_DAYS = Math.round(STAGES.slice(0, STAGE_KEYS.indexOf('launch_ready') + 1).reduce((s, x) => s + x[2], 0) * 7);
 function stageDue({ fromStage, launchDate, today = new Date() }) {
   const from = Math.max(0, STAGE_KEYS.indexOf(fromStage));
   const rest = STAGES.slice(from, STAGE_KEYS.indexOf('launch_ready') + 1);
   const t0 = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
-  let end = launchDate ? new Date(String(launchDate).slice(0, 10) + 'T00:00:00Z') : null;
-  if (!end || end <= addDays(t0, 7 * rest.length)) end = addDays(t0, Math.max(rest.length * 14, launchDate ? 0 : 180));
+  const launch = launchDate ? new Date(String(launchDate).slice(0, 10) + 'T00:00:00Z') : null;
+  const days = launch ? Math.round((launch - t0) / 864e5) : null;
+  let end; let fits = false;
+  if (launch && days >= rest.length + 1) { fits = true; end = addDays(launch, -Math.min(7, Math.max(1, Math.floor(days * 0.05)))); }
+  else end = addDays(t0, Math.max(rest.length * 14, launch ? 0 : 180));
   const span = (end - t0) / 864e5; const total = rest.reduce((s, x) => s + x[2], 0) || 1;
+  const typical = rest.reduce((s, x) => s + x[2], 0) * 7;
   const out = {}; let acc = 0;
-  for (const [k, , w] of rest) { acc += w; out[k] = ymd(addDays(t0, Math.round((span * acc) / total))); }
-  out.launched = ymd(addDays(end, 30));
+  for (const [k, , w] of rest) { acc += w; out[k] = ymd(addDays(t0, Math.max(1, Math.round((span * acc) / total)))); }
+  out.launched = ymd(fits ? launch : addDays(end, 30));
+  Object.defineProperty(out, 'meta', { value: { fits, days, typical: Math.round(typical), compressed: fits && days < typical * 0.6 }, enumerable: false });
   return out;
 }
 
@@ -115,4 +124,4 @@ function roleForIssue(t) {
   return { formulation: 'formulation', packaging: 'packaging', regulatory: 'regulatory', supply: 'sourcing', sourcing: 'sourcing', manufacturing: 'sourcing', quality: 'quality' }[t] || 'product';
 }
 
-module.exports = { STAGES, STAGE_KEYS, STAGE_LABEL, ROLES, TASKS, TYPE_ROLES, stageDue, buildChecklist, eventSuggestions, gateSuggestions };
+module.exports = { STAGES, STAGE_KEYS, STAGE_LABEL, ROLES, TASKS, TYPE_ROLES, TYPICAL_DAYS, stageDue, buildChecklist, eventSuggestions, gateSuggestions };

@@ -58,7 +58,7 @@ export function useProgramWork(program, { autoCreate = true } = {}) {
   return [d, reload, err];
 }
 
-export default function PLMTasks({ program, navigateTo, navigateToProject, onCounts }) {
+export default function PLMTasks({ program, navigateTo, navigateToProject, onCounts, onProgramChange }) {
   const { orgId, user } = useAuth();
   const [d, reload, err] = useProgramWork(program);
   const [showDone, setShowDone] = useState(false); const [open, setOpen] = useState(() => new Set([program.current_stage, "other"]));
@@ -96,6 +96,21 @@ export default function PLMTasks({ program, navigateTo, navigateToProject, onCou
   };
   const askAi = async () => { setAiBusy(true); setMsg(null); const r = await callWork({ action: "suggest_ai", program_id: program.id }); setAiBusy(false); setMsg(r.success ? (r.added ? `Copilot suggested ${r.added} task${r.added === 1 ? "" : "s"}.` : "Copilot found nothing new to add.") : r.error); reload(); };
   const applyTemplate = async () => { setTplBusy(true); const r = await callWork({ action: "ensure_project", program_id: program.id, apply_template: true }); setTplBusy(false); setMsg(r.success ? `Added ${r.tasks} checklist task${r.tasks === 1 ? "" : "s"}.` : r.error); reload(); };
+  // The plan should finish before launch. If open tasks run past the target, offer to fit
+  // the checklist dates before launch or move launch to after the plan.
+  const launch = program.target_launch_date ? String(program.target_launch_date).slice(0, 10) : null;
+  const planEnd = (d.tasks || []).filter((t) => !done(t) && t.due_date).map((t) => String(t.due_date).slice(0, 10)).sort().pop() || null;
+  const late = launch && planEnd && planEnd >= launch ? Math.round((new Date(planEnd) - new Date(launch)) / 864e5) : null;
+  const [planBusy, setPlanBusy] = useState(false);
+  const replan = async (mode) => {
+    setPlanBusy(true); setMsg(null);
+    const r = await callWork({ action: "replan", program_id: program.id, mode });
+    setPlanBusy(false);
+    if (!r.success) { setMsg(r.error); return; }
+    if (mode === "move_launch") { onProgramChange?.({ ...program, target_launch_date: r.target_launch_date }); setMsg(`Target launch moved to ${fmtD(r.target_launch_date)}, ${new Date(r.target_launch_date).getFullYear()}.`); }
+    else setMsg(`Moved ${r.updated} checklist task${r.updated === 1 ? "" : "s"} so every stage finishes before launch.${r.compressed ? ` That's ${Math.round(r.days / 7)} weeks for the remaining stages; a typical run is about ${Math.round(r.typical / 7)} weeks, so check the dates with each owner.` : ""} Dates you or Copilot set weren't changed.`);
+    reload();
+  };
   const openTask = (t) => navigateTo?.("projects", t.id);
   const pct = stats.total ? Math.round((stats.done / stats.total) * 100) : 0;
 
@@ -112,6 +127,11 @@ export default function PLMTasks({ program, navigateTo, navigateToProject, onCou
       {primary && !primary.metadata?.plm_template && <button className="hw-btn sm" disabled={tplBusy} onClick={applyTemplate}><Icon name="list" size={14} />{tplBusy ? "Adding…" : "Add the stage checklist"}</button>}
       {primary && navigateToProject && <button className="hw-btn sm" onClick={() => navigateToProject(primary.id)}><Icon name="arrowR" size={14} />Open in Projects</button>}
     </div>
+    {late != null && <div className="pt-err" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <span style={{ flex: 1, minWidth: 220 }}>The plan runs past launch: open tasks are due until {fmtD(planEnd)}, {late === 0 ? "the launch day itself" : `${late} day${late === 1 ? "" : "s"} after the ${fmtD(launch)} launch`}.</span>
+      <button className="hw-btn sm" disabled={planBusy} onClick={() => replan("fit")}>{planBusy ? "Working…" : `Fit the plan before ${fmtD(launch)}`}</button>
+      <button className="hw-btn sm" disabled={planBusy} onClick={() => replan("move_launch")}>Move launch after the plan</button>
+    </div>}
     {err && <div className="pt-err">{err}</div>}
     {msg && <div className="pt-msg">{msg}</div>}
 
