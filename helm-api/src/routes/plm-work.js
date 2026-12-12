@@ -10,6 +10,7 @@
 //   accept         { ids, edits? }                 -> turn suggestions into tasks in the program's project
 //   dismiss        { ids }
 //   add_task       { program_id, title, role?, stage?, priority?, due_date?, assignee_id?, description?, source? }
+//   brief          { program_id }                  -> AI share-out summary of the program (saved as a program_brief run)
 const T = require('../lib/plm-templates');
 const { runAdvisor, resolveUserDb, makeClient } = require('../lib/advisor/engine');
 
@@ -21,6 +22,17 @@ const AI_SCHEMA = { type: 'object', properties: { tasks: { type: 'array', items:
   role: { type: 'string', enum: Object.keys(T.ROLES) }, stage: { type: 'string', enum: T.STAGE_KEYS },
   priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] }, due_in_days: { type: 'number' },
 }, required: ['title', 'role', 'priority'] } } }, required: ['tasks'] };
+
+const BRIEF_SCHEMA = { type: 'object', properties: {
+  headline: s, what: s, why: s, who_for: s,
+  how_we_win: { type: 'array', items: { type: 'object', properties: { point: s, evidence: s }, required: ['point'] } },
+  success: { type: 'array', items: s },
+  plan_summary: s,
+  next_steps: { type: 'array', items: { type: 'object', properties: { step: s, owner_role: s, by: s }, required: ['step'] } },
+  risks: { type: 'array', items: { type: 'object', properties: { risk: s, mitigation: s }, required: ['risk'] } },
+  asks: { type: 'array', items: s },
+  open_questions: { type: 'array', items: s },
+}, required: ['headline', 'what', 'why'] };
 
 async function owners(db, orgId) {
   const rows = await db.get(`/plm_role_owners?org_id=eq.${enc(orgId)}&select=role,user_id`).catch(() => []);
@@ -102,7 +114,7 @@ async function createTask(db, who, program, t, cache) {
   });
 }
 
-const ACTIONS = ['ensure_project', 'backfill', 'scan', 'gate', 'suggest_ai', 'accept', 'dismiss', 'add_task'];
+const ACTIONS = ['ensure_project', 'backfill', 'scan', 'gate', 'suggest_ai', 'accept', 'dismiss', 'add_task', 'brief'];
 
 module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, fetchImpl = fetch } = {}) {
   const verifyFb = verifyFirebase || ((t) => require('firebase-admin').auth().verifyIdToken(t));
@@ -176,6 +188,35 @@ module.exports = function mount(app, { pool, anthropicFactory, verifyFirebase, f
         return res.json({ success: true, added: n });
       }
 
+      if (action === 'brief') {
+        if (!(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
+        const pid = enc(program.id);
+        const [proj, links, sent, gates] = await Promise.all([
+          linkedProjects(db, program.id).then((x) => x[0]),
+          db.get(`/plm_program_review_links?program_id=eq.${pid}&select=product_id`).catch(() => []),
+          db.get(`/plm_agent_runs?program_id=eq.${pid}&kind=eq.review_insight&select=title,result&order=created_at.desc&limit=8`).catch(() => []),
+          db.get(`/plm_gate_reviews?program_id=eq.${pid}&select=stage,decision,notes,decision_date&order=created_at.desc&limit=5`).catch(() => []),
+        ]);
+        const cardIds = [...new Set((links || []).map((l) => l.product_id).filter(Boolean))];
+        const cards = (await db.get(cardIds.length ? `/plm_review_products?or=(program_id.eq.${pid},id.in.(${cardIds.join(',')}))&select=name,brand,is_ours,category,insights,published_rating` : `/plm_review_products?program_id=eq.${pid}&select=name,brand,is_ours,category,insights,published_rating`).catch(() => [])) || [];
+        const tasks = proj ? ((await db.get(`/tasks?project_id=eq.${enc(proj.id)}&deleted_at=is.null&parent_task_id=is.null&select=title,status,due_date,priority,section_id&limit=400`).catch(() => [])) || []) : [];
+        const secs = proj ? ((await db.get(`/sections?project_id=eq.${enc(proj.id)}&select=id,name`).catch(() => [])) || []) : [];
+        const secName = Object.fromEntries(secs.map((x) => [x.id, x.name]));
+        const open = tasks.filter((t) => !['done', 'cancelled'].includes(t.status));
+        const byStage = {}; for (const t of tasks) { const k = secName[t.section_id] || 'Not filed'; byStage[k] = byStage[k] || { done: 0, total: 0 }; byStage[k].total++; if (t.status === 'done') byStage[k].done++; }
+        const q = `Write the team share-out for this program. Read the program (get_program) and what's on file for it (formulations, claims, sourcing, test results, issues, packaging) before writing.
+Today: ${new Date().toISOString().slice(0, 10)}. Stage: ${program.current_stage}. Priority: ${program.priority || 'medium'}. Target launch: ${program.target_launch_date || 'not set'}.
+\n## Plan progress (stage checklist)\n${Object.entries(byStage).map(([k, v]) => `- ${k}: ${v.done}/${v.total} done`).join('\n') || '(no plan yet)'}
+\n## Open tasks, soonest first\n${open.sort((a, b) => String(a.due_date || '9').localeCompare(String(b.due_date || '9'))).slice(0, 25).map((t) => `- ${t.title}${t.due_date ? ` (due ${t.due_date})` : ''}${t.priority && t.priority !== 'medium' ? ` [${t.priority}]` : ''}`).join('\n') || '(none)'}
+${(gates || []).length ? `\n## Recent gate reviews\n${gates.map((g) => `- ${g.stage}: ${g.decision}${g.notes ? ` — ${String(g.notes).slice(0, 300)}` : ''}`).join('\n')}` : ''}
+\n## Customer evidence (review read-outs linked to this program)\n${cards.filter((c) => c.insights).map((c) => `- ${c.is_ours ? 'OURS ' : ''}${c.brand || ''} ${c.name}${c.published_rating ? ` (${c.published_rating}★)` : ''}: ${String(c.insights.summary || '').slice(0, 700)} Unmet needs: ${(c.insights.unmet_needs || []).slice(0, 4).join('; ')}`).join('\n') || '(none linked)'}
+${(sent || []).length ? `\n## Opportunities sent to this program from review scans\n${sent.map((r) => `- ${r.title}: ${String(r.result?.insight || '').slice(0, 400)}${r.result?.brief ? ` Brief: ${String(r.result.brief).slice(0, 400)}` : ''}`).join('\n')}` : ''}`;
+        const run = await runAdvisor({ client: makeClient(anthropicFactory), db, userId: who.userId, orgId: who.orgId, allowWrites: false, mode: 'chemist', task: 'program_brief', question: q.slice(0, 60000), program_id: program.id, resultSchema: BRIEF_SCHEMA, maxSearch: 0, maxFetch: 0 });
+        if (!run.result) return res.json({ success: false, error: "The summary didn't finish. Try again." });
+        const now = new Date().toISOString();
+        const saved = await db.insert('plm_agent_runs', { org_id: who.orgId, program_id: program.id, kind: 'program_brief', title: `Program brief: ${program.name}`, status: 'done', input: { program_id: program.id }, result: run.result, created_by: who.userId, finished_at: now }).catch(() => null);
+        return res.json({ success: true, result: run.result, finished_at: now, run_id: Array.isArray(saved) ? saved[0]?.id : saved?.id });
+      }
       if (action === 'suggest_ai') {
         if (!(process.env.ANTHROPIC_API_KEY || '').trim()) return res.json({ success: false, error: 'ANTHROPIC_API_KEY not set' });
         const proj = (await linkedProjects(db, program.id))[0];
